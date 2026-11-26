@@ -1,0 +1,7 @@
+﻿// Module.h — 다른 파일이 부르는 모듈 함수만
+#pragma once
+#include "Common.h"
+
+void spawn_initial_objects();                                   // main에서
+void send_object_list(SESSION* s);                              // 접속 시
+void handle_craft(SESSION* p, const cs_packet_craft* pkt);      // 패킷 처리에서

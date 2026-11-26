@@ -131,6 +131,7 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="Module.cpp" />
     <ClCompile Include="Server.cpp" />
     <ClCompile Include="Terrain\FastNoise\VoxelFastNoiseLUT.cpp" />
     <ClCompile Include="Terrain\PlanetGen.cpp" />
@@ -141,6 +142,11 @@
     <ClInclude Include="..\Shared\ProtocolCraft.h" />
     <ClInclude Include="..\Shared\ProtocolItem.h" />
     <ClInclude Include="..\Shared\ProtocolTerrain.h" />
+    <ClInclude Include="Common.h" />
+    <ClInclude Include="Module.h" />
+    <ClInclude Include="Network.h" />
+    <ClInclude Include="Player.h" />
+    <ClInclude Include="Terrain.h" />
     <ClInclude Include="Terrain\VoxelField.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
