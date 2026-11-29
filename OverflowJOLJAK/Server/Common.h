@@ -92,6 +92,7 @@ constexpr float RESIN_PIVOT_TO_CENTER_Z = 44.5f;  // 메시 기준점이 바닥 
 
 // 모듈(시설) 관련 상수들
 constexpr float START_PRINTER_DIST_CM = 500.f;   // 시작 위치에서 소형 프린터까지 거리 (5m)
+constexpr float START_HABITAT_DIST_CM = 800.f;   // 시작 위치에서 거주지까지 거리 (8m. 프린터와 3m 간격)
 
 // 몬스터 관련 상수들
 constexpr float MONSTER_SPAWN_POSITION_X = -476.030103f;
@@ -245,6 +246,15 @@ struct OBJECT
     unsigned char m_slot = 0;       // 부모의 몇 번 슬롯에 꽂혔는지 (m_parent가 NO_PARENT면 의미 없음)
 };
 
+// 케이블: a의 a_port번 포트 - b의 b_port번 포트
+struct CABLE
+{
+    int a;
+    unsigned char a_port;
+    int b;
+    unsigned char b_port;
+};
+
 // 잠금 순서 규칙: 두 개를 같이 잡을 땐 항상 g_player_lock 먼저 (플레이어 -> 몬스터, 플레이어 -> 시설)
 // inline: 여러 파일이 include해도 컴파일러가 알아서 하나로 합쳐 줌
 inline FPlanetGen  g_planet("../Config/Planet.cfg");        // 서버가 켜질 때 딱 한 번 만들어짐. Planet.cfg를 읽고 노이즈 계산기 준비. 이후로는 좌표 값 알려주는 역할만
@@ -275,4 +285,5 @@ inline std::vector<DEPOSIT> g_deposits;    // 행성의 모든 자원 무리. �
 
 inline std::mutex g_object_lock;
 inline std::unordered_map<int, OBJECT> g_objects;      // 시설 id -> 시설
+inline std::vector<CABLE> g_cables;     // g_object_lock이 함께 보호 (케이블은 시설끼리의 연결이라)
 inline int g_next_object_id = 0;

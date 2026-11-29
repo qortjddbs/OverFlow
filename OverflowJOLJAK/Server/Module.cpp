@@ -190,6 +190,19 @@ static void send_mount_result(SESSION* p, unsigned char result)
     send_packet(p, &r, sizeof(r));
 }
 
+static sc_packet_cable make_cable_packet(const CABLE& c, unsigned char add)
+{
+    sc_packet_cable p{};
+    p.m_size = sizeof(p);
+    p.m_type = PKT_S2C_CABLE;
+    p.m_a = c.a;
+    p.m_a_port = c.a_port;
+    p.m_b = c.b;
+    p.m_b_port = c.b_port;
+    p.m_add = add;
+    return p;
+}
+
 // 제작 결과를 요청한 사람에게만 보낸다
 static void send_craft_result(SESSION* s, unsigned char recipe, unsigned char result, int object_id)
 {
@@ -382,7 +395,7 @@ void release_held_object(SESSION* p)
     broadcast_hold(o.m_id, NO_HOLDER, p->m_id);
 }
 
-// 서버 시작 시 미리 놓는 시설 (소형 프린터 1대)
+// 서버 시작 시 미리 놓는 시설: 거주지 + 소형 프린터 + 둘 사이 케이블
 void spawn_initial_objects()
 {
     const V3 spawn = { PLAYER_SPAWN_X, PLAYER_SPAWN_Y, PLAYER_SPAWN_Z };
@@ -390,16 +403,35 @@ void spawn_initial_objects()
     tangent_basis(normalize(spawn), side, t2);
 
     std::lock_guard<std::mutex> lk(g_object_lock);
-    place_object(OBJ_SMALL_PRINTER, spawn + side * START_PRINTER_DIST_CM, side * -1.f);         // 시작 위치를 바라보게
+    const int habitat = place_object(OBJ_HABITAT, spawn + side * START_HABITAT_DIST_CM, side * -1.f);
+    const int printer = place_object(OBJ_SMALL_PRINTER, spawn + side * START_PRINTER_DIST_CM, side * -1.f);
+
+    // 첫 제작부터 전력이 들어오게 거주지 0번 포트 - 프린터 0번 포트를 미리 잇는다
+    if (habitat >= 0 && printer >= 0)
+        g_cables.push_back({ habitat, 0, printer, 0 });
 }
 
-// 접속한 클라에게 모든 시설(위치/방향/잡은 사람)을 보낸다
+// 접속한 클라에게 모든 시설과 케이블을 보낸다
 void send_object_list(SESSION* s)
 {
     std::lock_guard<std::mutex> lock(g_object_lock);
-    for (const auto& [id, o] : g_objects)
+
+    // 1회차: 땅에 놓인 시설(부모가 될 수 있는 것), 2회차: 장착된 모듈
+    // 장착은 한 단계뿐이라(플랫폼은 다른 곳에 꽂히지 않음) 두 번 돌면 충분하다
+    for (int pass = 0; pass < 2; ++pass)
     {
-        sc_packet_object_add oa = make_object_add(o);
-        send_packet(s, &oa, sizeof(oa));
+        for (const auto& [id, o] : g_objects)
+        {
+            if ((o.m_parent == NO_PARENT) != (pass == 0)) continue;
+            const sc_packet_object_add oa = make_object_add(o);
+            send_packet(s, &oa, sizeof(oa));
+        }
+    }
+
+    // 케이블은 양 끝 시설이 다 도착한 뒤에
+    for (const CABLE& c : g_cables)
+    {
+        const sc_packet_cable cp = make_cable_packet(c, 1);
+        send_packet(s, &cp, sizeof(cp));
     }
 }
