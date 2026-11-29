@@ -3,6 +3,17 @@
 #include "Player.h"
 #include "Terrain.h"
 
+// 위치와 원하는 앞 방향으로 시설의 자세를 정한다
+// 위 = 그 자리에서 행성 바깥 방향, 앞 = forward를 땅과 나란하게 고친 것
+static void set_pose(OBJECT& o, V3 pos, V3 forward)
+{
+    o.m_pos = pos;
+    o.m_z = normalize(pos);                                         // 위 = 행성 바깥 방향
+    V3 x = forward - o.m_z * dot(forward, o.m_z);                   // 앞에서 '위' 성분을 빼고 땅과 나란하게
+    if (dot(x, x) < 1e-6f) { V3 t2; tangent_basis(o.m_z, x, t2); }  // 앞이 거의 위를 향하면 아무 방향으로
+    o.m_x = normalize(x);
+}
+
 // pos 근처 땅에 시설 하나를 놓고 id를 돌려준다. 땅을 못 찾으면 -1
 // forward: 원하는 앞 방향 (대충이어도 됨. 땅과 나란하게 서버가 고친다)
 // 반드시 g_object_lock을 잡은 상태에서 부를 것
@@ -13,11 +24,7 @@ static int place_object(unsigned char type, V3 pos, V3 forward)
     OBJECT o;
     o.m_id = g_next_object_id++;
     o.m_type = type;
-    o.m_pos = pos;
-    o.m_z = normalize(pos);             // 위 = 행성 바깥 방향
-    V3 x = forward - o.m_z * dot(forward, o.m_z);               // 앞에서 '위' 성분을 빼고 땅과 나란하게
-    if (dot(x, x) < 1e-6f) { V3 t2; tangent_basis(o.m_z, x, t2); }      // 앞이 거의 위를 향하면 아무 방향으로
-    o.m_x = normalize(x);
+    set_pose(o, pos, forward);      // 원래 있던 m_pos, m_z, m_x 계산 4줄을 이 한 줄로 바꿈
 
     g_objects[o.m_id] = o;
     printf("[object] 시설 %d 생성 (type=%d)\n", o.m_id, type);
@@ -47,6 +54,38 @@ static sc_packet_object_add make_object_add(const OBJECT& o)
     oa.m_parent = o.m_parent;           // 안 넣으면 oa{} 때문에 0이 나감 -> 클라가 "0번 시설에 장착됨"으로 오해
     oa.m_slot = o.m_slot;
     return oa;
+}
+
+// 잡은 사람 패킷 만들기. 플레이어 잠금 필요
+static sc_packet_object_hold make_hold(int id, int holder)
+{
+    sc_packet_object_hold h{};
+    h.m_size = sizeof(h);
+    h.m_type = PKT_S2C_OBJECT_HOLD;
+    h.m_id = id;
+    h.m_holder = holder;
+    return h;
+}
+
+// 잡은 사람 변경을 모두에게 (skip_id는 빼고). 플레이어 잠금 필요
+static void broadcast_hold(int id, int holder, int skip_id = -1)
+{
+    const sc_packet_object_hold h = make_hold(id, holder);
+    for (auto& [pid, s] : g_players)
+        if (pid != skip_id) send_packet(&s, &h, sizeof(h));
+}
+
+// 시설 위치를 모두에게 (skip_id는 빼고). holder는 시설의 현재 값. 플레이어 잠금 필요
+static void broadcast_move(const OBJECT& o, int skip_id = -1)
+{
+    sc_packet_object_move m{};
+    m.m_size = sizeof(m);
+    m.m_type = PKT_S2C_OBJECT_MOVE;
+    m.m_id = o.m_id;
+    m.m_holder = o.m_holder;
+    m.m_t = to_transform_net(o);
+    for (auto& [pid, s] : g_players)
+        if (pid != skip_id) send_packet(&s, &m, sizeof(m));
 }
 
 // 제작 결과를 요청한 사람에게만 보낸다
@@ -113,6 +152,114 @@ void handle_craft(SESSION* p, const cs_packet_craft* pkt)
     const sc_packet_object_add oa = make_object_add(g_objects[new_id]);
     for (auto& [id, session] : g_players) send_packet(&session, &oa, sizeof(oa));
     send_craft_result(p, r, CRAFT_OK, new_id);
+}
+
+// 잡기 요청
+// 성공: 모두에게 hold(잡은 사람) / 실패: 요청자에게만 hold(현재 잡은 사람)
+// 잠금 순서: 플레이어 -> 시설 (handle_craft와 같음)
+void handle_object_grab(SESSION* p, const cs_packet_object_grab* pkt)
+{
+    std::lock_guard<std::mutex> pl(g_player_lock);
+    std::lock_guard<std::mutex> ol(g_object_lock);
+
+    auto it = g_objects.find(pkt->m_id);
+    if (it == g_objects.end()) return;                  // 없는 시설: 무시
+    OBJECT& o = it->second;
+
+    auto reject = [&]()                                 // 실패 시 요청자에게만 "지금 누가 잡고 있는지"
+        {
+            const sc_packet_object_hold h = make_hold(o.m_id, o.m_holder);
+            send_packet(p, &h, sizeof(h));
+        };
+
+    if (OBJECT_SPECS[o.m_type].fixed) { reject(); return; }   // 거주지는 못 잡음
+    if (o.m_holder != NO_HOLDER) { reject(); return; }   // 이미 누가 잡음
+    if (p->m_held_object != NO_HOLDER) { reject(); return; }   // 나는 이미 다른 걸 잡고 있음
+
+    const V3 d = V3{ p->m_x, p->m_y, p->m_z } - o.m_pos;
+    if (dot(d, d) > OBJECT_MOVE_RANGE_CM * OBJECT_MOVE_RANGE_CM) { reject(); return; }   // 15m 밖
+
+    // 플랫폼에 꽂혀 있었으면 뗀다 (3단계에서 장착이 생기면 여기서 떨어짐 알림이 나감)
+    if (o.m_parent != NO_PARENT)
+    {
+        o.m_parent = NO_PARENT;
+        o.m_slot = 0;
+        sc_packet_module_attach a{};
+        a.m_size = sizeof(a);
+        a.m_type = PKT_S2C_MODULE_ATTACH;
+        a.m_module = o.m_id;
+        a.m_platform = NO_PARENT;
+        a.m_slot = 0;
+        for (auto& [pid, s] : g_players) send_packet(&s, &a, sizeof(a));
+    }
+
+    o.m_holder = p->m_id;
+    p->m_held_object = o.m_id;
+    broadcast_hold(o.m_id, p->m_id);
+
+    printf("[object] client %d 시설 %d 잡음\n", p->m_id, o.m_id);
+    fflush(stdout);
+}
+
+// 끄는 중(m_release = 0) / 놓기(m_release = 1)
+void handle_object_drag(SESSION* p, const cs_packet_object_drag* pkt)
+{
+    std::lock_guard<std::mutex> pl(g_player_lock);
+    std::lock_guard<std::mutex> ol(g_object_lock);
+
+    auto it = g_objects.find(pkt->m_id);
+    if (it == g_objects.end()) return;
+    OBJECT& o = it->second;
+    if (o.m_holder != p->m_id) return;                  // 내가 잡은 게 아니면 무시
+
+    // 플레이어에서 15m를 넘으면 15m 지점으로 당긴다
+    const V3 me{ p->m_x, p->m_y, p->m_z };
+    V3 pos{ pkt->m_x, pkt->m_y, pkt->m_z };
+    const V3 d = pos - me;
+    const float len2 = dot(d, d);
+    if (len2 > OBJECT_MOVE_RANGE_CM * OBJECT_MOVE_RANGE_CM)
+        pos = me + d * (OBJECT_MOVE_RANGE_CM / std::sqrt(len2));
+    const V3 fwd{ pkt->m_fx, pkt->m_fy, pkt->m_fz };
+
+    if (!pkt->m_release)
+    {
+        set_pose(o, pos, fwd);
+        broadcast_move(o, p->m_id);                     // 끄는 본인은 자기 화면이 맞으니 빼고 보낸다
+        return;
+    }
+
+    // 놓기: 지금은 항상 땅에 (m_attach_parent는 3단계에서 처리)
+    if (!snap_to_ground(pos.x, pos.y, pos.z)) pos = o.m_pos;   // 땅을 못 찾으면 마지막 위치 그대로
+    set_pose(o, pos, fwd);
+    o.m_holder = NO_HOLDER;
+    p->m_held_object = NO_HOLDER;
+
+    broadcast_move(o);                                  // 본인 포함: 땅에 맞춘 위치로 고쳐 줘야 함
+    broadcast_hold(o.m_id, NO_HOLDER);                  // 순서: move -> hold (프로토콜 주석대로)
+
+    printf("[object] client %d 시설 %d 놓음\n", p->m_id, o.m_id);
+    fflush(stdout);
+}
+
+// 접속이 끊긴 플레이어가 잡고 있던 시설을 그 자리 땅에 내려놓는다
+// 반드시 g_player_lock을 잡은 상태에서 부를 것 (disconnect에서 부름)
+void release_held_object(SESSION* p)
+{
+    if (p->m_held_object == NO_HOLDER) return;
+
+    std::lock_guard<std::mutex> ol(g_object_lock);
+    auto it = g_objects.find(p->m_held_object);
+    p->m_held_object = NO_HOLDER;
+    if (it == g_objects.end()) return;
+    OBJECT& o = it->second;
+
+    V3 pos = o.m_pos;
+    snap_to_ground(pos.x, pos.y, pos.z);
+    set_pose(o, pos, o.m_x);
+    o.m_holder = NO_HOLDER;
+
+    broadcast_move(o, p->m_id);                         // 끊긴 본인 소켓은 이미 닫혔으니 빼고
+    broadcast_hold(o.m_id, NO_HOLDER, p->m_id);
 }
 
 // 서버 시작 시 미리 놓는 시설 (소형 프린터 1대)
