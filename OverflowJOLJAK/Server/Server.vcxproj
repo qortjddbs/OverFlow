@@ -132,6 +132,7 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="Module.cpp" />
+    <ClCompile Include="Network.cpp" />
     <ClCompile Include="Player.cpp" />
     <ClCompile Include="Resource.cpp" />
     <ClCompile Include="Server.cpp" />
@@ -147,6 +148,7 @@
     <ClInclude Include="..\Shared\ProtocolTerrain.h" />
     <ClInclude Include="Common.h" />
     <ClInclude Include="Module.h" />
+    <ClInclude Include="Monster.h" />
     <ClInclude Include="Network.h" />
     <ClInclude Include="Player.h" />
     <ClInclude Include="Resource.h" />
