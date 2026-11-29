@@ -88,6 +88,108 @@ static void broadcast_move(const OBJECT& o, int skip_id = -1)
         if (pid != skip_id) send_packet(&s, &m, sizeof(m));
 }
 
+// 부모(플랫폼, 거주지)의 slot번 슬롯이 월드에서 어디인지
+static V3 slot_world_pos(const OBJECT& parent, int slot)
+{
+    const SlotDef& s = OBJECT_SPECS[parent.m_type].slots[slot];
+    const V3 right = cross(parent.m_z, parent.m_x);     // 언리얼 기준 Z x X = 오른쪽
+    return parent.m_pos + parent.m_x * s.x + right * s.y + parent.m_z * s.z;
+}
+
+static bool slot_taken(int parent_id, unsigned char slot)
+{
+    for (const auto& [id, o] : g_objects)
+        if (o.m_parent == parent_id && o.m_slot == slot) return true;
+    return false;
+}
+
+// 슬롯에 꽂는다 (검사는 부르는 쪽에서). 위치와 방향은 부모를 따른다
+static void mount_to(OBJECT& o, const OBJECT& parent, unsigned char slot)
+{
+    o.m_parent = parent.m_id;
+    o.m_slot = slot;
+    o.m_pos = slot_world_pos(parent, slot);
+    o.m_x = parent.m_x;
+    o.m_z = parent.m_z;
+}
+
+// 부모가 움직이면 꽂힌 모듈들의 서버 위치도 따라 옮긴다 (클라에는 따로 안 보냄)
+static void move_children(const OBJECT& parent)
+{
+    for (auto& [id, c] : g_objects)
+        if (c.m_parent == parent.m_id) mount_to(c, parent, c.m_slot);
+}
+
+// 장착 검사 후 통과하면 꽂는다
+static unsigned char try_mount(OBJECT& o, int parent_id, unsigned char slot, V3 drop_pos)
+{
+    if (parent_id == o.m_id) return MOUNT_SAME_OBJECT;
+
+    auto it = g_objects.find(parent_id);
+    if (it == g_objects.end()) return MOUNT_BAD_OBJECT;
+    const OBJECT& parent = it->second;
+
+    const ObjectSpec& ms = OBJECT_SPECS[o.m_type];
+    const ObjectSpec& ps = OBJECT_SPECS[parent.m_type];
+    if (ms.tier == 0)                   return MOUNT_NOT_MODULE;
+    if (ps.num_slots == 0)              return MOUNT_NOT_PLATFORM;
+    if (slot >= ps.num_slots)           return MOUNT_BAD_SLOT;
+    if (ps.slots[slot].tier != ms.tier) return MOUNT_WRONG_TIER;
+    if (parent.m_holder != NO_HOLDER)   return MOUNT_NOT_ACTIVE;
+    if (slot_taken(parent.m_id, slot))  return MOUNT_SLOT_TAKEN;
+
+    const V3 d = slot_world_pos(parent, slot) - drop_pos;
+    if (dot(d, d) > ATTACH_RANGE_CM * ATTACH_RANGE_CM) return MOUNT_TOO_FAR;
+
+    mount_to(o, parent, slot);
+    return MOUNT_OK;
+}
+
+// center에서 range 안, 티어가 맞는 가장 가까운 빈 슬롯
+static bool find_free_slot(unsigned char tier, V3 center, float range, int& out_parent, unsigned char& out_slot)
+{
+    float best = range * range;
+    bool found = false;
+    for (const auto& [id, parent] : g_objects)
+    {
+        if (parent.m_holder != NO_HOLDER) continue;
+        const ObjectSpec& ps = OBJECT_SPECS[parent.m_type];
+        for (unsigned char s = 0; s < ps.num_slots; ++s)
+        {
+            if (ps.slots[s].tier != tier || slot_taken(id, s)) continue;
+            const V3 d = slot_world_pos(parent, s) - center;
+            if (dot(d, d) <= best)
+            {
+                best = dot(d, d);
+                out_parent = id;
+                out_slot = s;
+                found = true;
+            }
+        }
+    }
+    return found;
+}
+
+static void broadcast_attach(const OBJECT& o)
+{
+    sc_packet_module_attach a{};
+    a.m_size = sizeof(a);
+    a.m_type = PKT_S2C_MODULE_ATTACH;
+    a.m_module = o.m_id;
+    a.m_platform = o.m_parent;
+    a.m_slot = o.m_slot;
+    for (auto& [pid, s] : g_players) send_packet(&s, &a, sizeof(a));
+}
+
+static void send_mount_result(SESSION* p, unsigned char result)
+{
+    sc_packet_mount_result r{};
+    r.m_size = sizeof(r);
+    r.m_type = PKT_S2C_MOUNT_RESULT;
+    r.m_result = result;
+    send_packet(p, &r, sizeof(r));
+}
+
 // 제작 결과를 요청한 사람에게만 보낸다
 static void send_craft_result(SESSION* s, unsigned char recipe, unsigned char result, int object_id)
 {
@@ -144,6 +246,13 @@ void handle_craft(SESSION* p, const cs_packet_craft* pkt)
     const int new_id = place_object(rec.output, printer.m_pos + left * CRAFT_SPAWN_DIST_CM, printer.m_x);
     if (new_id < 0) { send_craft_result(p, r, CRAFT_NO_SPACE, -1); return; }
 
+    OBJECT& made = g_objects[new_id];
+    const unsigned char tier = OBJECT_SPECS[made.m_type].tier;
+    int parent_id;
+    unsigned char slot;
+    if (tier > 0 && find_free_slot(tier, printer.m_pos, AUTO_ATTACH_RANGE_CM, parent_id, slot))
+        mount_to(made, g_objects[parent_id], slot);
+
     // 재료 차감 (생성이 성공한 뒤에만)
     for (int i = 0; i < rec.num_inputs; ++i)
         change_item(p, rec.inputs[i].item, -static_cast<int>(rec.inputs[i].count));
@@ -184,13 +293,7 @@ void handle_object_grab(SESSION* p, const cs_packet_object_grab* pkt)
     {
         o.m_parent = NO_PARENT;
         o.m_slot = 0;
-        sc_packet_module_attach a{};
-        a.m_size = sizeof(a);
-        a.m_type = PKT_S2C_MODULE_ATTACH;
-        a.m_module = o.m_id;
-        a.m_platform = NO_PARENT;
-        a.m_slot = 0;
-        for (auto& [pid, s] : g_players) send_packet(&s, &a, sizeof(a));
+        broadcast_attach(o);
     }
 
     o.m_holder = p->m_id;
@@ -224,18 +327,35 @@ void handle_object_drag(SESSION* p, const cs_packet_object_drag* pkt)
     if (!pkt->m_release)
     {
         set_pose(o, pos, fwd);
-        broadcast_move(o, p->m_id);                     // 끄는 본인은 자기 화면이 맞으니 빼고 보낸다
+        move_children(o);
+        broadcast_move(o, p->m_id);
         return;
     }
 
-    // 놓기: 지금은 항상 땅에 (m_attach_parent는 3단계에서 처리)
-    if (!snap_to_ground(pos.x, pos.y, pos.z)) pos = o.m_pos;   // 땅을 못 찾으면 마지막 위치 그대로
-    set_pose(o, pos, fwd);
     o.m_holder = NO_HOLDER;
     p->m_held_object = NO_HOLDER;
 
-    broadcast_move(o);                                  // 본인 포함: 땅에 맞춘 위치로 고쳐 줘야 함
-    broadcast_hold(o.m_id, NO_HOLDER);                  // 순서: move -> hold (프로토콜 주석대로)
+    if (pkt->m_attach_parent != NO_PARENT)
+    {
+        const unsigned char r = try_mount(o, pkt->m_attach_parent, pkt->m_attach_slot, pos);
+        send_mount_result(p, r);
+        if (r == MOUNT_OK)
+        {
+            broadcast_attach(o);
+            broadcast_hold(o.m_id, NO_HOLDER);
+            printf("[object] client %d 시설 %d -> 시설 %d 슬롯 %d 장착\n",
+                p->m_id, o.m_id, o.m_parent, o.m_slot);
+            fflush(stdout);
+            return;
+        }
+    }
+
+    // 땅에 놓기 (장착 실패도 여기로)
+    if (!snap_to_ground(pos.x, pos.y, pos.z)) pos = o.m_pos;
+    set_pose(o, pos, fwd);
+    move_children(o);
+    broadcast_move(o);
+    broadcast_hold(o.m_id, NO_HOLDER);
 
     printf("[object] client %d 시설 %d 놓음\n", p->m_id, o.m_id);
     fflush(stdout);
