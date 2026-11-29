@@ -44,6 +44,8 @@ static sc_packet_object_add make_object_add(const OBJECT& o)
     oa.m_obj_type = o.m_type;
     oa.m_holder = o.m_holder;
     oa.m_t = to_transform_net(o);
+    oa.m_parent = o.m_parent;           // 안 넣으면 oa{} 때문에 0이 나감 -> 클라가 "0번 시설에 장착됨"으로 오해
+    oa.m_slot = o.m_slot;
     return oa;
 }
 
@@ -69,6 +71,10 @@ void handle_craft(SESSION* p, const cs_packet_craft* pkt)
     const unsigned char r = pkt->m_recipe;
     if (r >= RECIPE_COUNT) { send_craft_result(p, r, CRAFT_BAD_RECIPE, -1); return; }
     const Recipe& rec = RECIPES[r];
+
+    // 결과가 아이템인 레시피(소형 용기 5, 6번)는 인벤토리 24칸 작업 전까지 거절
+    // 안 막으면 아이템 번호 6(소형 용기)이 시설 번호 6(용해 용광로)으로 만들어진다
+    if (rec.output_kind == OUT_ITEM) { send_craft_result(p, r, CRAFT_BAD_RECIPE, -1); return; }
 
     std::lock_guard<std::mutex> pl(g_player_lock);
     std::lock_guard<std::mutex> ol(g_object_lock);

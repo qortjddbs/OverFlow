@@ -45,7 +45,12 @@ constexpr int MAX_PACKET_SIZE = static_cast<int>((std::max)({
     sizeof(cs_packet_terrain_want),
     sizeof(cs_packet_craft),
     sizeof(cs_packet_object_grab),
-    sizeof(cs_packet_object_drag) }));
+    sizeof(cs_packet_object_drag),    
+    sizeof(cs_packet_craft_cancel),
+    sizeof(cs_packet_item_move),        
+    sizeof(cs_packet_cable_grab),       
+    sizeof(cs_packet_cable_drag),       
+    sizeof(cs_packet_cable_release) }));
 constexpr int PREV_BUF_SIZE = MAX_BUF_SIZE + MAX_PACKET_SIZE;
 
 // 플레이어 관련 상수들
@@ -230,11 +235,13 @@ struct DEPOSIT
 struct OBJECT
 {
     int m_id;
-    unsigned char m_type;       // OBJECT_TYPE
-    V3 m_pos;                  // 바닥 중앙 위치
-    V3 m_x;                   // 앞 방향 (땅과 나란함)
-    V3 m_z;                   // 위 방향 (= 그 자리에서의 행성 바깥 방향)
-    int m_holder = NO_HOLDER;   // 잡고 있는 플레이어 id
+    unsigned char m_type;           // OBJECT_TYPE
+    V3 m_pos;                       // 바닥 중앙 위치
+    V3 m_x;                         // 앞 방향 (땅과 나란함)
+    V3 m_z;                         // 위 방향 (= 그 자리에서의 행성 바깥 방향)
+    int m_holder = NO_HOLDER;       // 잡고 있는 플레이어 id
+    int m_parent = NO_PARENT;       // 장착된 플랫폼(거주지) id. NO_PARENT면 땅에 놓임
+    unsigned char m_slot = 0;       // 부모의 몇 번 슬롯에 꽂혔는지 (m_parent가 NO_PARENT면 의미 없음)
 };
 
 // 잠금 순서 규칙: 두 개를 같이 잡을 땐 항상 g_player_lock 먼저 (플레이어 -> 몬스터, 플레이어 -> 시설)
