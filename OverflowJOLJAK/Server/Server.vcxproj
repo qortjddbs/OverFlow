@@ -133,6 +133,7 @@
   <ItemGroup>
     <ClCompile Include="Module.cpp" />
     <ClCompile Include="Server.cpp" />
+    <ClCompile Include="Terrain.cpp" />
     <ClCompile Include="Terrain\FastNoise\VoxelFastNoiseLUT.cpp" />
     <ClCompile Include="Terrain\PlanetGen.cpp" />
     <ClCompile Include="Terrain\VoxelField.cpp" />
@@ -146,6 +147,7 @@
     <ClInclude Include="Module.h" />
     <ClInclude Include="Network.h" />
     <ClInclude Include="Player.h" />
+    <ClInclude Include="Resource.h" />
     <ClInclude Include="Terrain.h" />
     <ClInclude Include="Terrain\VoxelField.h" />
   </ItemGroup>
