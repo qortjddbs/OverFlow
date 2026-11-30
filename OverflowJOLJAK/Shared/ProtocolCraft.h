@@ -9,7 +9,8 @@ enum OBJECT_TYPE : unsigned char
     OBJ_SMALL_PRINTER = 0,     // 소형 프린터 (시작 시 배치, 상호작용 가능)
     OBJ_SMALL_GENERATOR = 1,   // 소형 발전기 (상호작용 없음)
     OBJ_MEDIUM_PRINTER = 2,    // 중형 프린터 (이번 범위에서는 열리지 않음)
-
+	OBJ_SHELTER = 3,            // 쉘터 (이번 범위에서는 열리지 않음)
+    OBJ_SMALL_PLATFORM = 4,    // 소형 플랫폼 (시작 시 배치, 모듈 테스트 및 설치용)
     OBJ_COUNT
 };
 

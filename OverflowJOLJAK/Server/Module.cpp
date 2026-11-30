@@ -117,7 +117,12 @@ void spawn_initial_objects()
     tangent_basis(normalize(spawn), side, t2);
 
     std::lock_guard<std::mutex> lk(g_object_lock);
+
+    const V3 printerPos = spawn + side * START_PRINTER_DIST_CM;
+    const V3 forward = side * -1.f;
+
     place_object(OBJ_SMALL_PRINTER, spawn + side * START_PRINTER_DIST_CM, side * -1.f);         // 시작 위치를 바라보게
+    place_object(OBJ_SMALL_PLATFORM, printerPos + t2 * 300.f, forward);
 }
 
 // 접속한 클라에게 모든 시설(위치/방향/잡은 사람)을 보낸다
