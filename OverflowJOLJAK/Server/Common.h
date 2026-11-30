@@ -89,6 +89,7 @@ constexpr float RESIN_PIVOT_TO_CENTER_Z = 44.5f;  // 메시 기준점이 바닥 
 constexpr float START_PRINTER_DIST_CM = 500.f;   // 시작 위치에서 소형 프린터까지 거리 (5m)
 
 // 몬스터 관련 상수들
+constexpr int MAX_MONSTERS = 1;
 constexpr float MONSTER_SPAWN_POSITION_X = -476.030103f;
 constexpr float MONSTER_SPAWN_POSITION_Y = 900.403703f;
 constexpr float MONSTER_SPAWN_POSITION_Z = 50614.03558f;
