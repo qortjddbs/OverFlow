@@ -78,6 +78,7 @@
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpplatest</LanguageStandard>
       <AdditionalIncludeDirectories>$(ProjectDir)..\Source\OverflowJOLJAK\Terrain;$(ProjectDir)Terrain\FastNoise;$(ProjectDir)Terrain;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
@@ -94,6 +95,7 @@
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpplatest</LanguageStandard>
       <AdditionalIncludeDirectories>$(ProjectDir)..\Source\OverflowJOLJAK\Terrain;$(ProjectDir)Terrain\FastNoise;$(ProjectDir)Terrain;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
@@ -108,6 +110,7 @@
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpplatest</LanguageStandard>
       <AdditionalIncludeDirectories>$(ProjectDir)..\Source\OverflowJOLJAK\Terrain;$(ProjectDir)Terrain\FastNoise;$(ProjectDir)Terrain;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
@@ -124,6 +127,7 @@
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpplatest</LanguageStandard>
       <AdditionalIncludeDirectories>$(ProjectDir)..\Source\OverflowJOLJAK\Terrain;$(ProjectDir)Terrain\FastNoise;$(ProjectDir)Terrain;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
@@ -145,6 +149,7 @@
     <ClInclude Include="..\Shared\Protocol.h" />
     <ClInclude Include="..\Shared\ProtocolCraft.h" />
     <ClInclude Include="..\Shared\ProtocolItem.h" />
+    <ClInclude Include="..\Shared\ProtocolPower.h" />
     <ClInclude Include="..\Shared\ProtocolTerrain.h" />
     <ClInclude Include="Common.h" />
     <ClInclude Include="Module.h" />

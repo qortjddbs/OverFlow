@@ -45,7 +45,12 @@ constexpr int MAX_PACKET_SIZE = static_cast<int>((std::max)({
     sizeof(cs_packet_terrain_want),
     sizeof(cs_packet_craft),
     sizeof(cs_packet_object_grab),
-    sizeof(cs_packet_object_drag) }));
+    sizeof(cs_packet_object_drag),    
+    sizeof(cs_packet_craft_cancel),
+    sizeof(cs_packet_item_move),        
+    sizeof(cs_packet_cable_grab),       
+    sizeof(cs_packet_cable_drag),       
+    sizeof(cs_packet_cable_release) }));
 constexpr int PREV_BUF_SIZE = MAX_BUF_SIZE + MAX_PACKET_SIZE;
 
 // 플레이어 관련 상수들
@@ -87,6 +92,7 @@ constexpr float RESIN_PIVOT_TO_CENTER_Z = 44.5f;  // 메시 기준점이 바닥 
 
 // 모듈(시설) 관련 상수들
 constexpr float START_PRINTER_DIST_CM = 500.f;   // 시작 위치에서 소형 프린터까지 거리 (5m)
+constexpr float START_HABITAT_DIST_CM = 800.f;   // 시작 위치에서 거주지까지 거리 (8m. 프린터와 3m 간격)
 
 // 몬스터 관련 상수들
 constexpr int MAX_MONSTERS = 1;
@@ -164,6 +170,7 @@ struct SESSION
 
     std::array<int, ITEM_COUNT> m_inventory{};                      // [아이템 번호] = 개수
     std::chrono::steady_clock::time_point m_last_dig_time{};        // 마지막으로 받아준 파기/쌓기 시각
+    int m_held_object = NO_HOLDER;                                  // 지금 잡고 있는 시설 id (없으면 NO_HOLDER). 한 번에 하나만 잡을 수 있다
     std::array<double, ITEM_COUNT> m_item_frac{};                   // 흙 자투리 (1 단위가 안 돼서 남은 흙. 다음 파기에 이어서 쌓임)
     std::array<float, ITEM_COUNT> m_gauge{};                        // 아이템별 게이지 (GAUGE_MAX 넘으면 1개 지급, 남은 건 이월)
 
@@ -231,11 +238,22 @@ struct DEPOSIT
 struct OBJECT
 {
     int m_id;
-    unsigned char m_type;       // OBJECT_TYPE
-    V3 m_pos;                  // 바닥 중앙 위치
-    V3 m_x;                   // 앞 방향 (땅과 나란함)
-    V3 m_z;                   // 위 방향 (= 그 자리에서의 행성 바깥 방향)
-    int m_holder = NO_HOLDER;   // 잡고 있는 플레이어 id
+    unsigned char m_type;           // OBJECT_TYPE
+    V3 m_pos;                       // 바닥 중앙 위치
+    V3 m_x;                         // 앞 방향 (땅과 나란함)
+    V3 m_z;                         // 위 방향 (= 그 자리에서의 행성 바깥 방향)
+    int m_holder = NO_HOLDER;       // 잡고 있는 플레이어 id
+    int m_parent = NO_PARENT;       // 장착된 플랫폼(거주지) id. NO_PARENT면 땅에 놓임
+    unsigned char m_slot = 0;       // 부모의 몇 번 슬롯에 꽂혔는지 (m_parent가 NO_PARENT면 의미 없음)
+};
+
+// 케이블: a의 a_port번 포트 - b의 b_port번 포트
+struct CABLE
+{
+    int a;
+    unsigned char a_port;
+    int b;
+    unsigned char b_port;
 };
 
 // 잠금 순서 규칙: 두 개를 같이 잡을 땐 항상 g_player_lock 먼저 (플레이어 -> 몬스터, 플레이어 -> 시설)
@@ -268,4 +286,5 @@ inline std::vector<DEPOSIT> g_deposits;    // 행성의 모든 자원 무리. �
 
 inline std::mutex g_object_lock;
 inline std::unordered_map<int, OBJECT> g_objects;      // 시설 id -> 시설
+inline std::vector<CABLE> g_cables;     // g_object_lock이 함께 보호 (케이블은 시설끼리의 연결이라)
 inline int g_next_object_id = 0;

@@ -103,6 +103,14 @@ static void disconnect(int id)
             send_packet(&session, &rp, sizeof(rp));
         }
 
+        for (auto& [myId, session] : g_players)
+        {
+            if (id == myId) continue;
+            send_packet(&session, &rp, sizeof(rp));
+        }
+
+        release_held_object(&it->second);   // 잡고 있던 시설을 내려놓고 알린다 (지우기 전에)
+
         g_players.erase(it);
     }
 }
@@ -187,6 +195,16 @@ static bool process_packet(SESSION* p, int bytes_transferred)
         {
             cs_packet_craft* pkt = reinterpret_cast<cs_packet_craft*>(ptr);
             handle_craft(p, pkt);
+            break;
+        }
+        case PKT_C2S_OBJECT_GRAB:                                       
+        {
+            handle_object_grab(p, reinterpret_cast<cs_packet_object_grab*>(ptr));
+            break;
+        }
+        case PKT_C2S_OBJECT_DRAG:                                      
+        {
+            handle_object_drag(p, reinterpret_cast<cs_packet_object_drag*>(ptr));
             break;
         }
         default:

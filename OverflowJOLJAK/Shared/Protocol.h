@@ -169,8 +169,33 @@ enum PACKET_TYPE : unsigned char    // 네트워크를 통해 밖으로 나가�
     PKT_C2S_CRAFT = 34,
     PKT_C2S_OBJECT_GRAB = 35,
     PKT_C2S_OBJECT_DRAG = 36,
+
+    // ---- 11/26 추가: 플랫폼 장착 / 케이블 / 전력 (ProtocolPower.h)
+    PKT_S2C_MODULE_ATTACH = 37,
+    PKT_S2C_MOUNT_RESULT = 38,
+    PKT_S2C_CABLE_HOLD = 39,
+    PKT_S2C_CABLE_DRAG = 40,
+    PKT_S2C_CABLE = 41,
+    PKT_S2C_POWER_STATE = 42,
+    PKT_C2S_CABLE_GRAB = 43,
+    PKT_C2S_CABLE_DRAG = 44,
+    PKT_C2S_CABLE_RELEASE = 45,
+
+    // ---- 11/26 추가: 시간 걸리는 제작 / 발전 / 제련 (ProtocolCraft.h, ProtocolPower.h)
+    PKT_S2C_PROCESS_STATE = 46,
+    PKT_C2S_CRAFT_CANCEL = 47,
+    PKT_S2C_PLAYER_POWER = 48,
+
+    // ---- 11/26 추가: 24칸 인벤토리 / 땅에 떨어진 자원 (ProtocolItem.h)
+    PKT_S2C_SLOT = 49,
+    PKT_C2S_ITEM_MOVE = 50,
+    PKT_S2C_MOVE_RESULT = 51,
+    PKT_S2C_GROUND_ITEM_ADD = 52,
+    PKT_S2C_GROUND_ITEM_REMOVE = 53,
 };
 
+// 순서 중요: Item -> Craft -> Power (뒤 파일이 앞 파일의 enum을 쓴다)
 #include "ProtocolTerrain.h"
 #include "ProtocolItem.h"
 #include "ProtocolCraft.h"
+#include "ProtocolPower.h"
