@@ -11,3 +11,5 @@ void release_held_object(SESSION* p);										// 접속 끊김에서 (플레이
 void handle_cable_grab(SESSION* p, const cs_packet_cable_grab* pkt);
 void handle_cable_drag(SESSION* p, const cs_packet_cable_drag* pkt);
 void handle_cable_release(SESSION* p, const cs_packet_cable_release* pkt);
+void power_loop();															// main에서 쓰레드로
+void handle_craft_cancel(SESSION* p, const cs_packet_craft_cancel* pkt);	// 패킷 처리에서

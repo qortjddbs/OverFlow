@@ -247,6 +247,12 @@ struct OBJECT
     int m_holder = NO_HOLDER;       // 잡고 있는 플레이어 id
     int m_parent = NO_PARENT;       // 장착된 플랫폼(거주지) id. NO_PARENT면 땅에 놓임
     unsigned char m_slot = 0;       // 부모의 몇 번 슬롯에 꽂혔는지 (m_parent가 NO_PARENT면 의미 없음)
+    unsigned char m_power_state = PWR_NONE;   // 마지막으로 보낸 전력 상태
+    float m_power_ratio = 0.f;                // 마지막으로 보낸 전력 비율 (진행 속도에 곱함)
+    unsigned char m_proc_state = PROC_IDLE;   // 시간 걸리는 일의 상태 (PROCESS_STATE)
+    unsigned char m_proc_detail = 0;          // 프린터: 레시피 번호
+    float m_proc_done = 0.f;                  // 지금까지 채운 U
+    float m_proc_total = 0.f;                 // 완료에 필요한 U
 };
 
 // 케이블: a의 a_port번 포트 - b의 b_port번 포트

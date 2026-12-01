@@ -222,6 +222,12 @@ static bool process_packet(SESSION* p, int bytes_transferred)
             handle_cable_release(p, reinterpret_cast<cs_packet_cable_release*>(ptr));
             break;
         }
+        case PKT_C2S_CRAFT_CANCEL:
+        {
+            cs_packet_craft_cancel* pkt = reinterpret_cast<cs_packet_craft_cancel*>(ptr);
+            handle_craft_cancel(p, pkt);
+            break;
+        }
         default:
             break; // 모르는 타입은 일단 무시
         }

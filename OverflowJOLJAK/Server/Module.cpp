@@ -335,7 +335,33 @@ static void send_craft_result(SESSION* s, unsigned char recipe, unsigned char re
     fflush(stdout);
 }
 
-// 제작 요청: 검사 -> 시설 생성 -> 재료 차감 -> 모두에게 생성 방송 -> 요청자에게 결과
+// 잠금 필요 없음 (패킷만 만든다)
+static sc_packet_process_state make_process_state(const OBJECT& o)
+{
+    sc_packet_process_state ps{};
+    ps.m_size = sizeof(ps);
+    ps.m_type = PKT_S2C_PROCESS_STATE;
+    ps.m_id = o.m_id;
+    ps.m_state = o.m_proc_state;
+    ps.m_detail = o.m_proc_detail;
+    ps.m_done = o.m_proc_done;
+    ps.m_total = o.m_proc_total;
+    return ps;
+}
+
+// g_player_lock -> g_object_lock을 잡은 상태에서 부를 것
+static void broadcast_process(const OBJECT& o)
+{
+    const sc_packet_process_state ps = make_process_state(o);
+    for (auto& [pid, s] : g_players) send_packet(&s, &ps, sizeof(ps));
+
+    printf("[process] obj %d state %d recipe %d (%.1f / %.1f U)\n",
+        o.m_id, o.m_proc_state, o.m_proc_detail, o.m_proc_done, o.m_proc_total);
+    fflush(stdout);
+}
+
+// 제작 시작: 검사 -> 재료 차감 -> 프린터 진행 시작 -> 모두에게 진행 상황, 요청자에게 결과
+// 진행과 완료는 power_tick이 처리한다 (finish_print)
 // 잠금 순서: 플레이어 잠금 -> 시설 잠금 (항상 이 순서로. 반대로 잡는 곳이 생기면 데드락)
 void handle_craft(SESSION* p, const cs_packet_craft* pkt)
 {
@@ -352,16 +378,17 @@ void handle_craft(SESSION* p, const cs_packet_craft* pkt)
 
     // 시설 검사
     auto it = g_objects.find(pkt->m_printer_id);
-    if (it == g_objects.end()) { send_craft_result(p, r, CRAFT_BAD_PRINTER, -1);   return; }
-    const OBJECT printer = it->second;       // 복사해 둠 (아래 place_object가 g_objects에 추가하면 it가 무효가 될 수 있음)
+    if (it == g_objects.end()) { send_craft_result(p, r, CRAFT_BAD_PRINTER, -1); return; }
+    OBJECT& printer = it->second;
     if (rec.station != printer.m_type) { send_craft_result(p, r, CRAFT_WRONG_STATION, -1); return; }
     if (printer.m_holder != NO_HOLDER) { send_craft_result(p, r, CRAFT_NOT_ACTIVE, -1);    return; }
+    if (printer.m_proc_state != PROC_IDLE) { send_craft_result(p, r, CRAFT_BUSY, -1);          return; }
 
     // 거리 검사 (플레이어 <-> 시설)
     const V3 d = V3{ p->m_x, p->m_y, p->m_z } - printer.m_pos;
     if (dot(d, d) > INTERACT_RANGE_CM * INTERACT_RANGE_CM) { send_craft_result(p, r, CRAFT_TOO_FAR, -1); return; }
 
-    // 재료 검사 (아직 빼지 않음)
+    // 재료 검사
     for (int i = 0; i < rec.num_inputs; ++i)
     {
         if (p->m_inventory[rec.inputs[i].item] < rec.inputs[i].count)
@@ -371,10 +398,32 @@ void handle_craft(SESSION* p, const cs_packet_craft* pkt)
         }
     }
 
-    // 시설 생성: 프린터 왼쪽 CRAFT_SPAWN_DIST_CM, 프린터와 같은 방향을 보게
-    const V3 left = cross(printer.m_x, printer.m_z);      // 언리얼 기준 Z x X = 오른쪽 -> 순서를 바꾸면 왼쪽
-    const int new_id = place_object(rec.output, printer.m_pos + left * CRAFT_SPAWN_DIST_CM, printer.m_x);
-    if (new_id < 0) { send_craft_result(p, r, CRAFT_NO_SPACE, -1); return; }
+    // 재료 차감 (9단계 전까지 임시: 가방에서 바로 뺀다)
+    for (int i = 0; i < rec.num_inputs; ++i)
+        change_item(p, rec.inputs[i].item, -static_cast<int>(rec.inputs[i].count));
+
+    // 진행 시작. 전력이 없으면 멈춘 상태로 시작해서, 전력이 들어오면 power_tick이 RUNNING으로 바꾼다
+    printer.m_proc_state = (printer.m_power_ratio > 0.f) ? PROC_RUNNING : PROC_PAUSED;
+    printer.m_proc_detail = r;
+    printer.m_proc_done = 0.f;
+    printer.m_proc_total = recipe_total_inputs(rec) * OBJECT_SPECS[printer.m_type].unit_energy;
+
+    broadcast_process(printer);
+    send_craft_result(p, r, CRAFT_OK, printer.m_id);
+}
+
+// 프린터 제작 완료: 결과 시설을 만들고 (근처에 맞는 빈 슬롯이 있으면 자동 장착) 프린터를 비운다
+// g_player_lock -> g_object_lock을 잡은 상태에서 부를 것
+static void finish_print(int printer_id)
+{
+    const OBJECT printer = g_objects[printer_id];       // 복사해 둠 (place_object가 g_objects에 추가하면 참조가 무효가 될 수 있음)
+    const Recipe& rec = RECIPES[printer.m_proc_detail];
+
+    // 프린터 왼쪽 CRAFT_SPAWN_DIST_CM, 프린터와 같은 방향을 보게
+    const V3 left = cross(printer.m_x, printer.m_z);    // 언리얼 기준 Z x X = 오른쪽 -> 순서를 바꾸면 왼쪽
+    int new_id = place_object(rec.output, printer.m_pos + left * CRAFT_SPAWN_DIST_CM, printer.m_x);
+    if (new_id < 0) new_id = place_object(rec.output, printer.m_pos, printer.m_x);    // 옆에 땅이 없으면 프린터 자리에
+    if (new_id < 0) return;                             // 그래도 실패하면 다음 틱에 다시 시도
 
     OBJECT& made = g_objects[new_id];
     const unsigned char tier = OBJECT_SPECS[made.m_type].tier;
@@ -383,14 +432,42 @@ void handle_craft(SESSION* p, const cs_packet_craft* pkt)
     if (tier > 0 && find_free_slot(tier, printer.m_pos, AUTO_ATTACH_RANGE_CM, parent_id, slot))
         mount_to(made, g_objects[parent_id], slot);
 
-    // 재료 차감 (생성이 성공한 뒤에만)
-    for (int i = 0; i < rec.num_inputs; ++i)
-        change_item(p, rec.inputs[i].item, -static_cast<int>(rec.inputs[i].count));
+    const sc_packet_object_add oa = make_object_add(made);
+    for (auto& [pid, s] : g_players) send_packet(&s, &oa, sizeof(oa));
 
-    // 모두에게 생성 방송 (본인 포함), 요청자에게 결과
-    const sc_packet_object_add oa = make_object_add(g_objects[new_id]);
-    for (auto& [id, session] : g_players) send_packet(&session, &oa, sizeof(oa));
-    send_craft_result(p, r, CRAFT_OK, new_id);
+    OBJECT& pr = g_objects[printer_id];
+    pr.m_proc_state = PROC_IDLE;
+    pr.m_proc_done = pr.m_proc_total;                   // 완료 = done이 total과 같은 IDLE
+    broadcast_process(pr);
+}
+
+// 제작 취소 (프린터만. 용광로는 취소 없음): 넣었던 재료를 전부 돌려준다
+// 9단계 전까지 임시: 취소한 사람 가방으로. 9단계에서 프린터 넣는 칸으로 바꾼다
+// 잠금 순서: 플레이어 -> 시설 (handle_craft와 같음)
+void handle_craft_cancel(SESSION* p, const cs_packet_craft_cancel* pkt)
+{
+    std::lock_guard<std::mutex> pl(g_player_lock);
+    std::lock_guard<std::mutex> ol(g_object_lock);
+
+    auto it = g_objects.find(pkt->m_printer_id);
+    if (it == g_objects.end()) { send_craft_result(p, 0, CRAFT_BAD_PRINTER, -1); return; }
+    OBJECT& printer = it->second;
+    const unsigned char r = printer.m_proc_detail;
+
+    if (OBJECT_SPECS[printer.m_type].unit_energy <= 0.f) { send_craft_result(p, r, CRAFT_WRONG_STATION, -1); return; }   // 프린터가 아님
+    if (printer.m_proc_state == PROC_IDLE) { send_craft_result(p, r, CRAFT_NOT_RUNNING, -1);   return; }
+
+    const V3 d = V3{ p->m_x, p->m_y, p->m_z } - printer.m_pos;
+    if (dot(d, d) > INTERACT_RANGE_CM * INTERACT_RANGE_CM) { send_craft_result(p, r, CRAFT_TOO_FAR, -1); return; }
+
+    const Recipe& rec = RECIPES[r];
+    for (int i = 0; i < rec.num_inputs; ++i)
+        change_item(p, rec.inputs[i].item, static_cast<int>(rec.inputs[i].count));
+
+    printer.m_proc_state = PROC_IDLE;
+    printer.m_proc_done = 0.f;                          // 취소 = done이 0인 IDLE
+    broadcast_process(printer);
+    send_craft_result(p, r, CRAFT_OK, printer.m_id);
 }
 
 // 잡기 요청
@@ -620,6 +697,134 @@ void spawn_initial_objects()
         g_cables.push_back({ habitat, 0, printer, 0 });
 }
 
+// 유니온-파인드: x가 속한 전력망의 대표 id
+// 잠금 필요 없음 (지역 변수만 다룬다)
+static int find_root(std::unordered_map<int, int>& up, int x)
+{
+    while (up[x] != x)
+    {
+        up[x] = up[up[x]];      // 경로를 반씩 줄여 다음 찾기를 빠르게
+        x = up[x];
+    }
+    return x;
+}
+
+// 잠금 필요 없음 (지역 변수만 다룬다)
+static void unite(std::unordered_map<int, int>& up, int a, int b)
+{
+    up[find_root(up, a)] = find_root(up, b);
+}
+
+// 지금 이 시설이 전력망에 내보내는 양 (U/s)
+// g_object_lock을 잡은 상태에서 부를 것
+static float supply_of(const OBJECT& o)
+{
+    if (o.m_type == OBJ_SMALL_GENERATOR) return 0.f;    // 8단계: 연료가 탈 때만 produce
+    return OBJECT_SPECS[o.m_type].produce;
+}
+
+// 지금 이 시설이 전력망에서 쓰는 양 (U/s). 일이 걸려 있으면 멈춰 있어도 요구한다
+// g_object_lock을 잡은 상태에서 부를 것
+static float demand_of(const OBJECT& o)
+{
+    if (o.m_proc_state == PROC_RUNNING || o.m_proc_state == PROC_PAUSED)
+        return OBJECT_SPECS[o.m_type].consume;
+    return 0.f;
+}
+
+// 잠금 필요 없음 (패킷만 만든다)
+static sc_packet_power_state make_power_state(const OBJECT& o)
+{
+    sc_packet_power_state ps{};
+    ps.m_size = sizeof(ps);
+    ps.m_type = PKT_S2C_POWER_STATE;
+    ps.m_id = o.m_id;
+    ps.m_state = o.m_power_state;
+    ps.m_ratio = o.m_power_ratio;
+    return ps;
+}
+
+// 전력망을 다시 계산하고, 상태가 바뀐 시설만 모두에게 보낸다
+static void power_tick()
+{
+    std::lock_guard<std::mutex> pl(g_player_lock);
+    std::lock_guard<std::mutex> ol(g_object_lock);
+
+    // 1. 묶기: 케이블 양 끝, 플랫폼(거주지)과 거기 꽂힌 모듈
+    std::unordered_map<int, int> up;
+    for (const auto& [id, o] : g_objects) up[id] = id;
+    for (const CABLE& c : g_cables) unite(up, c.a, c.b);
+    for (const auto& [id, o] : g_objects)
+        if (o.m_parent != NO_PARENT) unite(up, id, o.m_parent);
+
+    // 2. 전력망마다 합계
+    struct Sum { float supply = 0.f, demand = 0.f; };
+    std::unordered_map<int, Sum> sums;
+    for (const auto& [id, o] : g_objects)
+    {
+        Sum& s = sums[find_root(up, id)];
+        s.supply += supply_of(o);
+        s.demand += demand_of(o);
+    }
+
+    // 3. 시설마다 상태 정하고, 바뀐 것만 전송
+    for (auto& [id, o] : g_objects)
+    {
+        const ObjectSpec& spec = OBJECT_SPECS[o.m_type];
+        const Sum& s = sums[find_root(up, id)];
+
+        unsigned char state;
+        float ratio;
+        if (spec.produce == 0.f && spec.consume == 0.f) { state = PWR_NONE; ratio = 0.f; }    // 플랫폼
+        else if (s.supply <= 0.f) { state = PWR_OFF;  ratio = 0.f; }
+        else if (s.demand <= s.supply) { state = PWR_ON;   ratio = 1.f; }
+        else { state = PWR_LOW;  ratio = s.supply / s.demand; }
+
+        if (state == o.m_power_state && std::fabs(ratio - o.m_power_ratio) < POWER_RATIO_SEND_STEP)
+            continue;
+
+        o.m_power_state = state;
+        o.m_power_ratio = ratio;
+        const sc_packet_power_state ps = make_power_state(o);
+        for (auto& [pid, sess] : g_players) send_packet(&sess, &ps, sizeof(ps));
+
+        printf("[power] obj %d state %d ratio %.2f (supply %.1f / demand %.1f)\n",
+            id, state, ratio, s.supply, s.demand);
+        fflush(stdout);
+    }
+
+    // 4. 걸려 있는 일을 전력 비율만큼 진행
+    std::vector<int> finished;
+    for (auto& [id, o] : g_objects)
+    {
+        if (o.m_proc_state != PROC_RUNNING && o.m_proc_state != PROC_PAUSED) continue;
+
+        const unsigned char next = (o.m_power_ratio > 0.f) ? PROC_RUNNING : PROC_PAUSED;
+        if (next != o.m_proc_state)
+        {
+            o.m_proc_state = next;
+            broadcast_process(o);
+        }
+        if (next != PROC_RUNNING) continue;
+
+        o.m_proc_done += OBJECT_SPECS[o.m_type].consume * o.m_power_ratio * POWER_TICK;
+        if (o.m_proc_done >= o.m_proc_total) finished.push_back(id);
+    }
+
+    // 완료 처리는 반복이 끝난 뒤에 (place_object가 g_objects에 추가하면 반복 중인 목록이 깨진다)
+    for (int id : finished) finish_print(id);
+}
+
+// 별도 쓰레드가 실행 (main에서 시작)
+void power_loop()
+{
+    while (true)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(static_cast<int>(POWER_TICK * 1000)));
+        power_tick();
+    }
+}
+
 // 접속한 클라에게 모든 시설과 케이블을 보낸다
 void send_object_list(SESSION* s)
 {
@@ -642,5 +847,21 @@ void send_object_list(SESSION* s)
     {
         const sc_packet_cable cp = make_cable_packet(c, 1);
         send_packet(s, &cp, sizeof(cp));
+    }
+
+    // 전력 상태는 시설이 다 도착한 뒤에
+    for (const auto& [id, o] : g_objects)
+    {
+        if (o.m_power_state == PWR_NONE) continue;
+        const sc_packet_power_state ps = make_power_state(o);
+        send_packet(s, &ps, sizeof(ps));
+    }
+
+    // 진행 중인 일 (중간에 들어온 사람도 진행 막대를 보게)
+    for (const auto& [id, o] : g_objects)
+    {
+        if (o.m_proc_state == PROC_IDLE) continue;
+        const sc_packet_process_state ps = make_process_state(o);
+        send_packet(s, &ps, sizeof(ps));
     }
 }
