@@ -171,6 +171,8 @@ struct SESSION
     std::array<int, ITEM_COUNT> m_inventory{};                      // [아이템 번호] = 개수
     std::chrono::steady_clock::time_point m_last_dig_time{};        // 마지막으로 받아준 파기/쌓기 시각
     int m_held_object = NO_HOLDER;                                  // 지금 잡고 있는 시설 id (없으면 NO_HOLDER). 한 번에 하나만 잡을 수 있다
+    int m_cable_origin = NO_HOLDER;                                 // 잡고 있는 케이블의 원점 시설 id (없으면 NO_HOLDER)
+    unsigned char m_cable_port = 0;                                 // 원점 포트 번호
     std::array<double, ITEM_COUNT> m_item_frac{};                   // 흙 자투리 (1 단위가 안 돼서 남은 흙. 다음 파기에 이어서 쌓임)
     std::array<float, ITEM_COUNT> m_gauge{};                        // 아이템별 게이지 (GAUGE_MAX 넘으면 1개 지급, 남은 건 이월)
 

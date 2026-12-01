@@ -8,3 +8,6 @@ void handle_craft(SESSION* p, const cs_packet_craft* pkt);					// 패킷 처리�
 void handle_object_grab(SESSION* p, const cs_packet_object_grab* pkt);		// 패킷 처리에서
 void handle_object_drag(SESSION* p, const cs_packet_object_drag* pkt);		// 패킷 처리에서
 void release_held_object(SESSION* p);										// 접속 끊김에서 (플레이어 잠금 필요)
+void handle_cable_grab(SESSION* p, const cs_packet_cable_grab* pkt);
+void handle_cable_drag(SESSION* p, const cs_packet_cable_drag* pkt);
+void handle_cable_release(SESSION* p, const cs_packet_cable_release* pkt);
