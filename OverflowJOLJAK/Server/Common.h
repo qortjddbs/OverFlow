@@ -285,6 +285,19 @@ inline std::atomic<int> g_next_id{ 1 }; // 클라이언트마다 겹치지 않�
 inline std::mutex g_player_lock;                        // g_players 전체를 보호
 inline std::unordered_map<int, SESSION> g_players;   // key = client id
 
+// 땅에 떨어진 자원
+struct GROUND_ITEM
+{
+    int m_id;
+    item_slot_net m_content;
+    V3 m_pos;                                                   // 바닥 위치
+    int m_dropper = -1;                                         // 손으로 버린 사람 (잠깐 다시 못 줍게)
+    std::chrono::steady_clock::time_point m_pickup_after{};
+};
+
+inline std::unordered_map<int, GROUND_ITEM> g_ground_items;    // g_player_lock이 함께 보호 (줍기·버리기는 항상 가방과 같이 바뀐다)
+inline int g_next_ground_id = 0;
+
 inline std::mutex g_monster_lock;
 inline std::vector <MONSTER> g_monsters;
 

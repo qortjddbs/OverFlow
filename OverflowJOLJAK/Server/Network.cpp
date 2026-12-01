@@ -154,6 +154,10 @@ static bool process_packet(SESSION* p, int bytes_transferred)
             p->m_roll = pkt->m_roll;
 
             update_position(p);
+            {
+                std::lock_guard<std::mutex> lock(g_player_lock);
+                pickup_ground_items(p);
+            }
 
             std::lock_guard<std::mutex> lock(g_console_lock);
             //std::cout << "[client " << p->m_id << "] pos = (" << p->m_x << ", " << p->m_y << ", " << p->m_z << ")\n";
@@ -336,8 +340,7 @@ void accept_loop()
         send_monster_list(p);
         send_deposit_list(p);
         send_object_list(p);
-        send_deposit_list(p);
-        send_object_list(p);
+        send_ground_items(p);
         send_inventory(p);
         send_terrain_edit_list(p);
     }

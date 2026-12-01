@@ -181,6 +181,8 @@ void handle_terrain_edit(SESSION* editor, const cs_packet_terrain_edit* pkt)
         const int cost = static_cast<int>(std::ceil(units));                       // 올림. 가진 것 이상은 take_soil이 알아서 못 뺌
         if (cost > 0) take_soil(editor, cost);
     }
+
+    resnap_ground_items({ pkt->m_x, pkt->m_y, pkt->m_z }, pkt->m_radius);
 }
 
 void broadcast_terrain_dig(SESSION* editor, const cs_packet_dig* pkt)
