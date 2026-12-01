@@ -250,19 +250,22 @@ static bool build_deposit(V3 dir, unsigned char item)
 }
 
 // 서버 시작 시 행성에 자원 무리를 배치한다. 서버 시작 때 한 번만 부를 것
+// g_deposit_lock을 안에서 잡는다
 void spawn_initial_resources()
 {
+    static constexpr unsigned char KINDS[] = { ITEM_RESIN, ITEM_COMPOUND, ITEM_ORGANIC };
+    constexpr int KIND_COUNT = static_cast<int>(sizeof(KINDS) / sizeof(KINDS[0]));
+
     std::lock_guard<std::mutex> lock(g_deposit_lock);
     int fail_count = 0;                                     // 땅을 못 찾아서 못 놓은 자원 무리 수
 
-    // 1) 시연용: 플레이어 시작 위치 근처, 레진/화합물 번갈아
+    // 1) 시연용: 플레이어 시작 위치 근처, 레진/화합물/유기물 차례로
     const V3 spawn_dir = normalize(V3{ PLAYER_SPAWN_X, PLAYER_SPAWN_Y, PLAYER_SPAWN_Z });
     for (int i = 0; i < RESOURCE_DEMO_DEPOSIT_COUNT; ++i)
     {
         V3 d;
         jitter_direction(spawn_dir.x, spawn_dir.y, spawn_dir.z, RESOURCE_DEMO_SPREAD_CM, d.x, d.y, d.z);
-        const unsigned char item = (i % 2 == 0) ? ITEM_RESIN : ITEM_COMPOUND;
-        if (!build_deposit(d, item)) ++fail_count;
+        if (!build_deposit(d, KINDS[i % KIND_COUNT])) ++fail_count;
     }
 
     // 2) 행성 전체
@@ -270,19 +273,18 @@ void spawn_initial_resources()
     {
         V3 d;
         random_direction_on_sphere(d.x, d.y, d.z);
-        const unsigned char item = (resource_rand_int(0, 1) == 0) ? ITEM_RESIN : ITEM_COMPOUND;
-        if (!build_deposit(d, item)) ++fail_count;
+        if (!build_deposit(d, KINDS[resource_rand_int(0, KIND_COUNT - 1)])) ++fail_count;
     }
 
     // 결과 세기
-    int resin = 0, compound = 0, pieces = 0;
+    int count[ITEM_COUNT] = {};
+    int pieces = 0;
     for (const DEPOSIT& dep : g_deposits)
     {
-        if (dep.m_item == ITEM_RESIN) ++resin;
-        else if (dep.m_item == ITEM_COMPOUND) ++compound;
+        ++count[dep.m_item];
         pieces += static_cast<int>(dep.m_pieces.size());
     }
-    printf("[resource] 자원 무리 %zu개 (레진 %d, 화합물 %d), 자원 %d개, 실패 %d\n",
-        g_deposits.size(), resin, compound, pieces, fail_count);
+    printf("[resource] 자원 무리 %zu개 (레진 %d, 화합물 %d, 유기물 %d), 자원 %d개, 실패 %d\n",
+        g_deposits.size(), count[ITEM_RESIN], count[ITEM_COMPOUND], count[ITEM_ORGANIC], pieces, fail_count);
     fflush(stdout);
 }
