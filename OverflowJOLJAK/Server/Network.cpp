@@ -336,6 +336,9 @@ void accept_loop()
         send_monster_list(p);
         send_deposit_list(p);
         send_object_list(p);
+        send_deposit_list(p);
+        send_object_list(p);
+        send_inventory(p);
         send_terrain_edit_list(p);
     }
 }

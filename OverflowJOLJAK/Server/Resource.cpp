@@ -127,7 +127,7 @@ void absorb_pieces(SESSION* editor, float cx, float cy, float cz, float radius)
 
         int whole = 0;
         while (editor->m_gauge[item] >= GAUGE_MAX) { editor->m_gauge[item] -= GAUGE_MAX; ++whole; }
-        if (whole > 0) change_item(editor, static_cast<unsigned char>(item), +whole);
+        for (int k = 0; k < whole; ++k) add_item(editor, static_cast<unsigned char>(item));
 
         sc_packet_gauge g{};
         g.m_size = sizeof(g);

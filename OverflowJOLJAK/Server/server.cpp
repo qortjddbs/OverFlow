@@ -121,7 +121,7 @@ void handle_player_attack(SESSION* attacker, cs_packet_player_attack* pkt)
         {
             send_packet(&session, &remove_pkt, sizeof(remove_pkt));
         }
-        change_item(attacker, ITEM_SLIME_GEL, +1);          // 죽인 사람에게 젤 1개
+        add_item(attacker, ITEM_SLIME_GEL);                 // 죽인 사람에게 젤 1개
     }
 }
 

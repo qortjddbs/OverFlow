@@ -391,16 +391,16 @@ void handle_craft(SESSION* p, const cs_packet_craft* pkt)
     // 재료 검사
     for (int i = 0; i < rec.num_inputs; ++i)
     {
-        if (p->m_inventory[rec.inputs[i].item] < rec.inputs[i].count)
+        if (count_item(p, rec.inputs[i].item) < rec.inputs[i].count)
         {
             send_craft_result(p, r, CRAFT_NO_MATERIAL, -1);
             return;
         }
     }
 
-    // 재료 차감 (9단계 전까지 임시: 가방에서 바로 뺀다)
+    // 재료 차감
     for (int i = 0; i < rec.num_inputs; ++i)
-        change_item(p, rec.inputs[i].item, -static_cast<int>(rec.inputs[i].count));
+        remove_items(p, rec.inputs[i].item, rec.inputs[i].count);
 
     // 진행 시작. 전력이 없으면 멈춘 상태로 시작해서, 전력이 들어오면 power_tick이 RUNNING으로 바꾼다
     printer.m_proc_state = (printer.m_power_ratio > 0.f) ? PROC_RUNNING : PROC_PAUSED;
@@ -462,7 +462,8 @@ void handle_craft_cancel(SESSION* p, const cs_packet_craft_cancel* pkt)
 
     const Recipe& rec = RECIPES[r];
     for (int i = 0; i < rec.num_inputs; ++i)
-        change_item(p, rec.inputs[i].item, static_cast<int>(rec.inputs[i].count));
+        for (int k = 0; k < rec.inputs[i].count; ++k)
+            add_item(p, rec.inputs[i].item);
 
     printer.m_proc_state = PROC_IDLE;
     printer.m_proc_done = 0.f;                          // 취소 = done이 0인 IDLE

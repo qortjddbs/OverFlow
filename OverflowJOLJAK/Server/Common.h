@@ -143,6 +143,14 @@ struct EXP_OVER
     enumOperation  m_Operation;
 };
 
+// 빈 가방 24칸 (item_slot_net은 공유 헤더라 기본값을 못 넣어서 여기서 만든다)
+inline std::array<item_slot_net, INVENTORY_SLOTS> empty_slots()
+{
+    std::array<item_slot_net, INVENTORY_SLOTS> a{};
+    for (item_slot_net& s : a) s.m_item = ITEM_NONE;
+    return a;
+}
+
 struct SESSION
 {
     int         m_id = 0;
@@ -168,7 +176,7 @@ struct SESSION
 
     std::chrono::steady_clock::time_point m_last_hit_time{};
 
-    std::array<int, ITEM_COUNT> m_inventory{};                      // [아이템 번호] = 개수
+    std::array<item_slot_net, INVENTORY_SLOTS> m_slots = empty_slots();     // 가방 24칸. 칸마다 1개
     std::chrono::steady_clock::time_point m_last_dig_time{};        // 마지막으로 받아준 파기/쌓기 시각
     int m_held_object = NO_HOLDER;                                  // 지금 잡고 있는 시설 id (없으면 NO_HOLDER). 한 번에 하나만 잡을 수 있다
     int m_cable_origin = NO_HOLDER;                                 // 잡고 있는 케이블의 원점 시설 id (없으면 NO_HOLDER)

@@ -23,21 +23,113 @@ void broadcast_fire_event(SESSION* shooter, const cs_packet_player_fire* pkt)
     }
 }
 
-// 인벤토리를 바꾸고 본인에게 알린다. 반드시 g_player_lock을 잡은 상태에서 부를 것
-void change_item(SESSION* s, unsigned char item, int delta)
+// 가방 i번 칸을 본인에게 알린다
+// g_player_lock을 잡은 상태에서 부를 것
+static void send_inventory_slot(SESSION* s, int i)
 {
-    s->m_inventory[item] += delta;
+    sc_packet_slot sp{};
+    sp.m_size = sizeof(sp);
+    sp.m_type = PKT_S2C_SLOT;
+    sp.m_kind = CONT_INVENTORY;
+    sp.m_id = s->m_id;
+    sp.m_slot = static_cast<unsigned char>(i);
+    sp.m_content = s->m_slots[i];
+    send_packet(s, &sp, sizeof(sp));
+}
 
-    sc_packet_item_change ic{};
-    ic.m_size = sizeof(ic);
-    ic.m_type = PKT_S2C_ITEM_CHANGE;
-    ic.m_item = item;
-    ic.m_delta = delta;
-    ic.m_total = s->m_inventory[item];
-    send_packet(s, &ic, sizeof(ic));
+// 접속 시 가방 24칸 전부
+// 잠금 필요 없음 (접속 직후라 아직 아무도 이 가방을 건드리지 않는다)
+void send_inventory(SESSION* s)
+{
+    for (int i = 0; i < INVENTORY_SLOTS; ++i) send_inventory_slot(s, i);
+}
 
-    printf("[item] client %d item=%d %+d (총 %d)\n", s->m_id, item, delta, ic.m_total);
+// g_player_lock을 잡은 상태에서 부를 것
+int count_item(const SESSION* s, unsigned char item)
+{
+    int n = 0;
+    for (const item_slot_net& c : s->m_slots)
+        if (c.m_item == item) ++n;
+    return n;
+}
+
+// 앞 칸부터 빈 곳에 1개. 빈 칸이 없으면 false (9-2에서 발밑에 떨어뜨리게 바꾼다)
+// g_player_lock을 잡은 상태에서 부를 것
+bool add_item(SESSION* s, unsigned char item, unsigned short value)
+{
+    for (int i = 0; i < INVENTORY_SLOTS; ++i)
+    {
+        if (s->m_slots[i].m_item != ITEM_NONE) continue;
+        s->m_slots[i] = { item, value };
+        send_inventory_slot(s, i);
+        printf("[item] client %d 칸 %d <- item %d\n", s->m_id, i, item);
+        fflush(stdout);
+        return true;
+    }
+    printf("[item] client %d 가방 꽉 참, item %d 버려짐\n", s->m_id, item);
     fflush(stdout);
+    return false;
+}
+
+// 앞 칸부터 count개. 모자라면 아무것도 안 빼고 false
+// g_player_lock을 잡은 상태에서 부를 것
+bool remove_items(SESSION* s, unsigned char item, int count)
+{
+    if (count_item(s, item) < count) return false;
+    for (int i = 0; i < INVENTORY_SLOTS && count > 0; ++i)
+    {
+        if (s->m_slots[i].m_item != item) continue;
+        s->m_slots[i] = { ITEM_NONE, 0 };
+        send_inventory_slot(s, i);
+        --count;
+    }
+    return true;
+}
+
+// 가방에 있는 모든 용기의 흙 합
+// g_player_lock을 잡은 상태에서 부를 것
+int soil_total(const SESSION* s)
+{
+    int n = 0;
+    for (const item_slot_net& c : s->m_slots)
+        if (c.m_item == ITEM_SMALL_CANISTER) n += c.m_value;
+    return n;
+}
+
+// 앞 칸 용기부터 채운다. 다 차면 나머지는 버려짐
+// g_player_lock을 잡은 상태에서 부를 것
+int add_soil(SESSION* s, int amount)
+{
+    int added = 0;
+    for (int i = 0; i < INVENTORY_SLOTS && amount > 0; ++i)
+    {
+        item_slot_net& c = s->m_slots[i];
+        if (c.m_item != ITEM_SMALL_CANISTER || c.m_value >= SOIL_CAPACITY) continue;
+        const int put = (std::min)(amount, SOIL_CAPACITY - static_cast<int>(c.m_value));
+        c.m_value = static_cast<unsigned short>(c.m_value + put);
+        amount -= put;
+        added += put;
+        send_inventory_slot(s, i);
+    }
+    return added;
+}
+
+// 앞 칸 용기부터 쓴다
+// g_player_lock을 잡은 상태에서 부를 것
+int take_soil(SESSION* s, int amount)
+{
+    int taken = 0;
+    for (int i = 0; i < INVENTORY_SLOTS && amount > 0; ++i)
+    {
+        item_slot_net& c = s->m_slots[i];
+        if (c.m_item != ITEM_SMALL_CANISTER || c.m_value == 0) continue;
+        const int use = (std::min)(amount, static_cast<int>(c.m_value));
+        c.m_value = static_cast<unsigned short>(c.m_value - use);
+        amount -= use;
+        taken += use;
+        send_inventory_slot(s, i);
+    }
+    return taken;
 }
 
 void update_position(SESSION* me)
