@@ -232,6 +232,12 @@ static bool process_packet(SESSION* p, int bytes_transferred)
             handle_craft_cancel(p, pkt);
             break;
         }
+        case PKT_C2S_ITEM_MOVE:
+        {
+            cs_packet_item_move* pkt = reinterpret_cast<cs_packet_item_move*>(ptr);
+            handle_item_move(p, pkt);
+            break;
+        }
         default:
             break; // 모르는 타입은 일단 무시
         }

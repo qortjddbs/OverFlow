@@ -17,3 +17,4 @@ void drop_to_ground(SESSION* s, item_slot_net content, bool by_hand);       // b
 void pickup_ground_items(SESSION* s);                                       // 이동 패킷마다
 void resnap_ground_items(V3 center, float radius);                          // 지형이 바뀐 뒤
 void send_ground_items(SESSION* s);                                         // 접속 시 (g_player_lock을 안에서 잡는다)
+void send_inventory_slot(SESSION* s, int i);                                // 가방 칸을 직접 바꾼 뒤 알릴 때

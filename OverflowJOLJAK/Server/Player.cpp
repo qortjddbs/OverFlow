@@ -26,7 +26,7 @@ void broadcast_fire_event(SESSION* shooter, const cs_packet_player_fire* pkt)
 
 // 가방 i번 칸을 본인에게 알린다
 // g_player_lock을 잡은 상태에서 부를 것
-static void send_inventory_slot(SESSION* s, int i)
+void send_inventory_slot(SESSION* s, int i)
 {
     sc_packet_slot sp{};
     sp.m_size = sizeof(sp);
