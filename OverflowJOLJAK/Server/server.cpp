@@ -462,6 +462,8 @@ void monster_ai_tick()      // 별도 쓰레드가 실행
 
 int main()
 {
+    SetConsoleOutputCP(CP_UTF8);    // /utf-8로 빌드하면 문자열이 UTF-8이라 콘솔도 맞춰 준다
+
     TestPlanet();
 
     WSADATA wsa_data;

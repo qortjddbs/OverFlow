@@ -207,6 +207,21 @@ static bool process_packet(SESSION* p, int bytes_transferred)
             handle_object_drag(p, reinterpret_cast<cs_packet_object_drag*>(ptr));
             break;
         }
+        case PKT_C2S_CABLE_GRAB:
+        {
+            handle_cable_grab(p, reinterpret_cast<cs_packet_cable_grab*>(ptr));
+            break;
+        }
+        case PKT_C2S_CABLE_DRAG:
+        {
+            handle_cable_drag(p, reinterpret_cast<cs_packet_cable_drag*>(ptr));
+            break;
+        }
+        case PKT_C2S_CABLE_RELEASE:
+        {
+            handle_cable_release(p, reinterpret_cast<cs_packet_cable_release*>(ptr));
+            break;
+        }
         default:
             break; // 모르는 타입은 일단 무시
         }

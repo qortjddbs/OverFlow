@@ -5,6 +5,7 @@
 
 // 위치와 원하는 앞 방향으로 시설의 자세를 정한다
 // 위 = 그 자리에서 행성 바깥 방향, 앞 = forward를 땅과 나란하게 고친 것
+// g_object_lock을 잡은 상태에서 부를 것
 static void set_pose(OBJECT& o, V3 pos, V3 forward)
 {
     o.m_pos = pos;
@@ -32,6 +33,7 @@ static int place_object(unsigned char type, V3 pos, V3 forward)
 }
 
 // 서버의 시설 위치/방향을 패킷용 모양으로 바꾼다
+// g_object_lock을 잡은 상태에서 부를 것 (o를 읽으므로)
 static obj_transform_net to_transform_net(const OBJECT& o)
 {
     obj_transform_net t;
@@ -42,6 +44,7 @@ static obj_transform_net to_transform_net(const OBJECT& o)
 }
 
 // 시설 하나의 생성 패킷을 만든다 (접속 시 목록, 제작 완료 방송에 같이 사용)
+// g_object_lock을 잡은 상태에서 부를 것 (o를 읽으므로)
 static sc_packet_object_add make_object_add(const OBJECT& o)
 {
     sc_packet_object_add oa{};
@@ -56,7 +59,7 @@ static sc_packet_object_add make_object_add(const OBJECT& o)
     return oa;
 }
 
-// 잡은 사람 패킷 만들기. 플레이어 잠금 필요
+// 잠금 필요 없음 (패킷만 만든다)
 static sc_packet_object_hold make_hold(int id, int holder)
 {
     sc_packet_object_hold h{};
@@ -67,7 +70,7 @@ static sc_packet_object_hold make_hold(int id, int holder)
     return h;
 }
 
-// 잡은 사람 변경을 모두에게 (skip_id는 빼고). 플레이어 잠금 필요
+// 잡은 사람 변경을 모두에게 (skip_id는 빼고). g_player_lock을 잡은 상태에서 부를 것
 static void broadcast_hold(int id, int holder, int skip_id = -1)
 {
     const sc_packet_object_hold h = make_hold(id, holder);
@@ -75,7 +78,7 @@ static void broadcast_hold(int id, int holder, int skip_id = -1)
         if (pid != skip_id) send_packet(&s, &h, sizeof(h));
 }
 
-// 시설 위치를 모두에게 (skip_id는 빼고). holder는 시설의 현재 값. 플레이어 잠금 필요
+// 시설 위치를 모두에게 (skip_id는 빼고). holder는 시설의 현재 값. g_player_lock -> g_object_lock을 잡은 상태에서 부를 것
 static void broadcast_move(const OBJECT& o, int skip_id = -1)
 {
     sc_packet_object_move m{};
@@ -89,6 +92,7 @@ static void broadcast_move(const OBJECT& o, int skip_id = -1)
 }
 
 // 부모(플랫폼, 거주지)의 slot번 슬롯이 월드에서 어디인지
+// g_object_lock을 잡은 상태에서 부를 것
 static V3 slot_world_pos(const OBJECT& parent, int slot)
 {
     const SlotDef& s = OBJECT_SPECS[parent.m_type].slots[slot];
@@ -96,6 +100,7 @@ static V3 slot_world_pos(const OBJECT& parent, int slot)
     return parent.m_pos + parent.m_x * s.x + right * s.y + parent.m_z * s.z;
 }
 
+// g_object_lock을 잡은 상태에서 부를 것
 static bool slot_taken(int parent_id, unsigned char slot)
 {
     for (const auto& [id, o] : g_objects)
@@ -104,6 +109,7 @@ static bool slot_taken(int parent_id, unsigned char slot)
 }
 
 // 슬롯에 꽂는다 (검사는 부르는 쪽에서). 위치와 방향은 부모를 따른다
+// g_object_lock을 잡은 상태에서 부를 것
 static void mount_to(OBJECT& o, const OBJECT& parent, unsigned char slot)
 {
     o.m_parent = parent.m_id;
@@ -114,6 +120,7 @@ static void mount_to(OBJECT& o, const OBJECT& parent, unsigned char slot)
 }
 
 // 부모가 움직이면 꽂힌 모듈들의 서버 위치도 따라 옮긴다 (클라에는 따로 안 보냄)
+// g_object_lock을 잡은 상태에서 부를 것
 static void move_children(const OBJECT& parent)
 {
     for (auto& [id, c] : g_objects)
@@ -121,6 +128,7 @@ static void move_children(const OBJECT& parent)
 }
 
 // 장착 검사 후 통과하면 꽂는다
+// g_object_lock을 잡은 상태에서 부를 것
 static unsigned char try_mount(OBJECT& o, int parent_id, unsigned char slot, V3 drop_pos)
 {
     if (parent_id == o.m_id) return MOUNT_SAME_OBJECT;
@@ -146,6 +154,7 @@ static unsigned char try_mount(OBJECT& o, int parent_id, unsigned char slot, V3 
 }
 
 // center에서 range 안, 티어가 맞는 가장 가까운 빈 슬롯
+// g_object_lock을 잡은 상태에서 부를 것
 static bool find_free_slot(unsigned char tier, V3 center, float range, int& out_parent, unsigned char& out_slot)
 {
     float best = range * range;
@@ -170,6 +179,7 @@ static bool find_free_slot(unsigned char tier, V3 center, float range, int& out_
     return found;
 }
 
+// g_player_lock -> g_object_lock을 잡은 상태에서 부를 것
 static void broadcast_attach(const OBJECT& o)
 {
     sc_packet_module_attach a{};
@@ -181,6 +191,7 @@ static void broadcast_attach(const OBJECT& o)
     for (auto& [pid, s] : g_players) send_packet(&s, &a, sizeof(a));
 }
 
+// 잠금 필요 없음 (요청자 한 명에게만 보낸다)
 static void send_mount_result(SESSION* p, unsigned char result)
 {
     sc_packet_mount_result r{};
@@ -190,6 +201,7 @@ static void send_mount_result(SESSION* p, unsigned char result)
     send_packet(p, &r, sizeof(r));
 }
 
+// 잠금 필요 없음 (패킷만 만든다)
 static sc_packet_cable make_cable_packet(const CABLE& c, unsigned char add)
 {
     sc_packet_cable p{};
@@ -203,7 +215,112 @@ static sc_packet_cable make_cable_packet(const CABLE& c, unsigned char add)
     return p;
 }
 
+// g_object_lock을 잡은 상태에서 부를 것
+static V3 port_world_pos(const OBJECT& o, int port)
+{
+    const PortDef& d = OBJECT_SPECS[o.m_type].ports[port];
+    const V3 right = cross(o.m_z, o.m_x);
+    return o.m_pos + o.m_x * d.x + right * d.y + o.m_z * d.z;
+}
+
+// T1 모듈은 땅에 혼자 있을 때만 포트를 쓸 수 있다
+// g_object_lock을 잡은 상태에서 부를 것
+static bool port_usable(const OBJECT& o, int port)
+{
+    const ObjectSpec& s = OBJECT_SPECS[o.m_type];
+    if (port >= s.num_ports) return false;
+    if (s.ports_ground_only && o.m_parent != NO_PARENT) return false;
+    return true;
+}
+
+// g_object_lock을 잡은 상태에서 부를 것
+static int find_cable_at(int obj, unsigned char port)
+{
+    for (int i = 0; i < static_cast<int>(g_cables.size()); ++i)
+    {
+        const CABLE& c = g_cables[i];
+        if ((c.a == obj && c.a_port == port) || (c.b == obj && c.b_port == port)) return i;
+    }
+    return -1;
+}
+
+// 누가 이 포트를 원점으로 케이블을 잡고 있는가
+// g_player_lock을 잡은 상태에서 부를 것
+static bool port_held(int obj, unsigned char port)
+{
+    for (const auto& [pid, s] : g_players)
+        if (s.m_cable_origin == obj && s.m_cable_port == port) return true;
+    return false;
+}
+
+// g_player_lock -> g_object_lock을 잡은 상태에서 부를 것
+static void remove_cable_at(int i)
+{
+    const sc_packet_cable cp = make_cable_packet(g_cables[i], 0);
+    for (auto& [pid, s] : g_players) send_packet(&s, &cp, sizeof(cp));
+    g_cables.erase(g_cables.begin() + i);
+}
+
+// g_player_lock -> g_object_lock을 잡은 상태에서 부를 것
+static void cut_cables_of(int obj)
+{
+    for (int i = static_cast<int>(g_cables.size()) - 1; i >= 0; --i)
+        if (g_cables[i].a == obj || g_cables[i].b == obj) remove_cable_at(i);
+}
+
+// 시설이 움직인 뒤에 부른다. 길이가 넘친 케이블을 끊는다
+// g_player_lock -> g_object_lock을 잡은 상태에서 부를 것
+static void check_cable_lengths()
+{
+    for (int i = static_cast<int>(g_cables.size()) - 1; i >= 0; --i)
+    {
+        const CABLE& c = g_cables[i];
+        auto ia = g_objects.find(c.a);
+        auto ib = g_objects.find(c.b);
+        if (ia != g_objects.end() && ib != g_objects.end())
+        {
+            const V3 d = port_world_pos(ia->second, c.a_port) - port_world_pos(ib->second, c.b_port);
+            if (dot(d, d) <= CABLE_RANGE_CM * CABLE_RANGE_CM) continue;
+        }
+        remove_cable_at(i);
+    }
+}
+
+// g_player_lock -> g_object_lock을 잡은 상태에서 부를 것
+static unsigned char try_connect(int a, unsigned char ap, int b, unsigned char bp)
+{
+    if (a == b) return MOUNT_SAME_OBJECT;
+    auto ia = g_objects.find(a);
+    auto ib = g_objects.find(b);
+    if (ia == g_objects.end() || ib == g_objects.end()) return MOUNT_BAD_OBJECT;
+    if (!port_usable(ia->second, ap) || !port_usable(ib->second, bp)) return MOUNT_BAD_PORT;
+    if (find_cable_at(b, bp) >= 0 || port_held(b, bp)) return MOUNT_PORT_TAKEN;
+
+    const V3 d = port_world_pos(ia->second, ap) - port_world_pos(ib->second, bp);
+    if (dot(d, d) > CABLE_RANGE_CM * CABLE_RANGE_CM) return MOUNT_TOO_FAR;
+
+    const CABLE c{ a, ap, b, bp };
+    g_cables.push_back(c);
+    const sc_packet_cable cp = make_cable_packet(c, 1);
+    for (auto& [pid, s] : g_players) send_packet(&s, &cp, sizeof(cp));
+    return MOUNT_OK;
+}
+
+// g_player_lock을 잡은 상태에서 부를 것
+static void broadcast_cable_hold(int origin, unsigned char port, int holder, int skip_id = -1)
+{
+    sc_packet_cable_hold h{};
+    h.m_size = sizeof(h);
+    h.m_type = PKT_S2C_CABLE_HOLD;
+    h.m_origin = origin;
+    h.m_origin_port = port;
+    h.m_holder = holder;
+    for (auto& [pid, s] : g_players)
+        if (pid != skip_id) send_packet(&s, &h, sizeof(h));
+}
+
 // 제작 결과를 요청한 사람에게만 보낸다
+// 잠금 필요 없음 (요청자 한 명에게만 보낸다)
 static void send_craft_result(SESSION* s, unsigned char recipe, unsigned char result, int object_id)
 {
     sc_packet_craft_result cr{};
@@ -296,7 +413,7 @@ void handle_object_grab(SESSION* p, const cs_packet_object_grab* pkt)
 
     if (OBJECT_SPECS[o.m_type].fixed) { reject(); return; }   // 거주지는 못 잡음
     if (o.m_holder != NO_HOLDER) { reject(); return; }   // 이미 누가 잡음
-    if (p->m_held_object != NO_HOLDER) { reject(); return; }   // 나는 이미 다른 걸 잡고 있음
+    if (p->m_held_object != NO_HOLDER || p->m_cable_origin != NO_HOLDER) { reject(); return; }
 
     const V3 d = V3{ p->m_x, p->m_y, p->m_z } - o.m_pos;
     if (dot(d, d) > OBJECT_MOVE_RANGE_CM * OBJECT_MOVE_RANGE_CM) { reject(); return; }   // 15m 밖
@@ -326,7 +443,7 @@ void handle_object_drag(SESSION* p, const cs_packet_object_drag* pkt)
     auto it = g_objects.find(pkt->m_id);
     if (it == g_objects.end()) return;
     OBJECT& o = it->second;
-    if (o.m_holder != p->m_id) return;                  // 내가 잡은 게 아니면 무시
+    if (o.m_holder != p->m_id) return;
 
     // 플레이어에서 15m를 넘으면 15m 지점으로 당긴다
     const V3 me{ p->m_x, p->m_y, p->m_z };
@@ -341,6 +458,7 @@ void handle_object_drag(SESSION* p, const cs_packet_object_drag* pkt)
     {
         set_pose(o, pos, fwd);
         move_children(o);
+        check_cable_lengths();
         broadcast_move(o, p->m_id);
         return;
     }
@@ -354,6 +472,8 @@ void handle_object_drag(SESSION* p, const cs_packet_object_drag* pkt)
         send_mount_result(p, r);
         if (r == MOUNT_OK)
         {
+            if (OBJECT_SPECS[o.m_type].ports_ground_only) cut_cables_of(o.m_id);
+            check_cable_lengths();
             broadcast_attach(o);
             broadcast_hold(o.m_id, NO_HOLDER);
             printf("[object] client %d 시설 %d -> 시설 %d 슬롯 %d 장착\n",
@@ -367,6 +487,7 @@ void handle_object_drag(SESSION* p, const cs_packet_object_drag* pkt)
     if (!snap_to_ground(pos.x, pos.y, pos.z)) pos = o.m_pos;
     set_pose(o, pos, fwd);
     move_children(o);
+    check_cable_lengths();
     broadcast_move(o);
     broadcast_hold(o.m_id, NO_HOLDER);
 
@@ -374,13 +495,19 @@ void handle_object_drag(SESSION* p, const cs_packet_object_drag* pkt)
     fflush(stdout);
 }
 
-// 접속이 끊긴 플레이어가 잡고 있던 시설을 그 자리 땅에 내려놓는다
+// 접속이 끊긴 플레이어가 잡고 있던 시설·케이블을 놓는다
 // 반드시 g_player_lock을 잡은 상태에서 부를 것 (disconnect에서 부름)
 void release_held_object(SESSION* p)
 {
-    if (p->m_held_object == NO_HOLDER) return;
-
     std::lock_guard<std::mutex> ol(g_object_lock);
+
+    if (p->m_cable_origin != NO_HOLDER)
+    {
+        broadcast_cable_hold(p->m_cable_origin, p->m_cable_port, NO_HOLDER, p->m_id);
+        p->m_cable_origin = NO_HOLDER;
+    }
+
+    if (p->m_held_object == NO_HOLDER) return;
     auto it = g_objects.find(p->m_held_object);
     p->m_held_object = NO_HOLDER;
     if (it == g_objects.end()) return;
@@ -390,9 +517,88 @@ void release_held_object(SESSION* p)
     snap_to_ground(pos.x, pos.y, pos.z);
     set_pose(o, pos, o.m_x);
     o.m_holder = NO_HOLDER;
+    move_children(o);
+    check_cable_lengths();
 
-    broadcast_move(o, p->m_id);                         // 끊긴 본인 소켓은 이미 닫혔으니 빼고
+    broadcast_move(o, p->m_id);
     broadcast_hold(o.m_id, NO_HOLDER, p->m_id);
+}
+
+// 빈 포트: 새 케이블 (원점 = 이 포트) / 꽂힌 포트: 뽑아서 잡기 (원점 = 반대쪽)
+// 실패하면 요청자에게만 mount_result
+void handle_cable_grab(SESSION* p, const cs_packet_cable_grab* pkt)
+{
+    std::lock_guard<std::mutex> pl(g_player_lock);
+    std::lock_guard<std::mutex> ol(g_object_lock);
+
+    if (p->m_held_object != NO_HOLDER || p->m_cable_origin != NO_HOLDER)
+    {
+        send_mount_result(p, MOUNT_ALREADY_HOLDING);
+        return;
+    }
+
+    auto it = g_objects.find(pkt->m_obj);
+    if (it == g_objects.end()) { send_mount_result(p, MOUNT_BAD_OBJECT); return; }
+    const OBJECT& o = it->second;
+    if (!port_usable(o, pkt->m_port)) { send_mount_result(p, MOUNT_BAD_PORT);   return; }
+    if (port_held(o.m_id, pkt->m_port)) { send_mount_result(p, MOUNT_NOT_ACTIVE); return; }
+
+    const V3 d = V3{ p->m_x, p->m_y, p->m_z } - o.m_pos;
+    if (dot(d, d) > OBJECT_MOVE_RANGE_CM * OBJECT_MOVE_RANGE_CM) { send_mount_result(p, MOUNT_TOO_FAR); return; }
+
+    int origin = o.m_id;
+    unsigned char origin_port = pkt->m_port;
+    const int ci = find_cable_at(o.m_id, pkt->m_port);
+    if (ci >= 0)
+    {
+        const CABLE c = g_cables[ci];
+        const bool grabbed_a = (c.a == o.m_id && c.a_port == pkt->m_port);
+        origin = grabbed_a ? c.b : c.a;
+        origin_port = grabbed_a ? c.b_port : c.a_port;
+        remove_cable_at(ci);
+    }
+
+    p->m_cable_origin = origin;
+    p->m_cable_port = origin_port;
+    broadcast_cable_hold(origin, origin_port, p->m_id);
+}
+
+void handle_cable_drag(SESSION* p, const cs_packet_cable_drag* pkt)
+{
+    std::lock_guard<std::mutex> pl(g_player_lock);
+    if (p->m_cable_origin == NO_HOLDER) return;
+
+    sc_packet_cable_drag d{};
+    d.m_size = sizeof(d);
+    d.m_type = PKT_S2C_CABLE_DRAG;
+    d.m_origin = p->m_cable_origin;
+    d.m_origin_port = p->m_cable_port;
+    d.m_x = pkt->m_x;
+    d.m_y = pkt->m_y;
+    d.m_z = pkt->m_z;
+    for (auto& [pid, s] : g_players)
+        if (pid != p->m_id) send_packet(&s, &d, sizeof(d));
+}
+
+// m_target = NO_PARENT면 취소 (케이블이 없어짐). 꽂기는 성공·실패를 mount_result로 알린다
+void handle_cable_release(SESSION* p, const cs_packet_cable_release* pkt)
+{
+    std::lock_guard<std::mutex> pl(g_player_lock);
+    std::lock_guard<std::mutex> ol(g_object_lock);
+
+    if (p->m_cable_origin == NO_HOLDER) return;
+    const int origin = p->m_cable_origin;
+    const unsigned char origin_port = p->m_cable_port;
+    p->m_cable_origin = NO_HOLDER;
+    broadcast_cable_hold(origin, origin_port, NO_HOLDER);
+
+    if (pkt->m_target == NO_PARENT) return;
+
+    const unsigned char r = try_connect(origin, origin_port, pkt->m_target, pkt->m_port);
+    send_mount_result(p, r);
+    printf("[cable] client %d 시설 %d:%d -> 시설 %d:%d 결과=%d\n",
+        p->m_id, origin, origin_port, pkt->m_target, pkt->m_port, r);
+    fflush(stdout);
 }
 
 // 서버 시작 시 미리 놓는 시설: 거주지 + 소형 프린터 + 둘 사이 케이블 + 모듈 테스트용 플랫폼
