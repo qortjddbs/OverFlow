@@ -395,16 +395,19 @@ void release_held_object(SESSION* p)
     broadcast_hold(o.m_id, NO_HOLDER, p->m_id);
 }
 
-// 서버 시작 시 미리 놓는 시설: 거주지 + 소형 프린터 + 둘 사이 케이블
+// 서버 시작 시 미리 놓는 시설: 거주지 + 소형 프린터 + 둘 사이 케이블 + 모듈 테스트용 플랫폼
 void spawn_initial_objects()
 {
     const V3 spawn = { PLAYER_SPAWN_X, PLAYER_SPAWN_Y, PLAYER_SPAWN_Z };
     V3 side, t2;
     tangent_basis(normalize(spawn), side, t2);
+    const V3 forward = side * -1.f;     // 시작 위치를 바라보게
+    const V3 printer_pos = spawn + side * START_PRINTER_DIST_CM;
 
     std::lock_guard<std::mutex> lk(g_object_lock);
-    const int habitat = place_object(OBJ_HABITAT, spawn + side * START_HABITAT_DIST_CM, side * -1.f);
-    const int printer = place_object(OBJ_SMALL_PRINTER, spawn + side * START_PRINTER_DIST_CM, side * -1.f);
+    const int habitat = place_object(OBJ_HABITAT, spawn + side * START_HABITAT_DIST_CM, forward);
+    const int printer = place_object(OBJ_SMALL_PRINTER, printer_pos, forward);
+    place_object(OBJ_MEDIUM_PLATFORM_A, printer_pos + t2 * 300.f, forward);
 
     // 첫 제작부터 전력이 들어오게 거주지 0번 포트 - 프린터 0번 포트를 미리 잇는다
     if (habitat >= 0 && printer >= 0)

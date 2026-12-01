@@ -95,6 +95,7 @@ constexpr float START_PRINTER_DIST_CM = 500.f;   // 시작 위치에서 소형 �
 constexpr float START_HABITAT_DIST_CM = 800.f;   // 시작 위치에서 거주지까지 거리 (8m. 프린터와 3m 간격)
 
 // 몬스터 관련 상수들
+constexpr int MAX_MONSTERS = 1;
 constexpr float MONSTER_SPAWN_POSITION_X = -476.030103f;
 constexpr float MONSTER_SPAWN_POSITION_Y = 900.403703f;
 constexpr float MONSTER_SPAWN_POSITION_Z = 50614.03558f;

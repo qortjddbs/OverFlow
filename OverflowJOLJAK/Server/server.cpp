@@ -229,7 +229,7 @@ static void apply_monster_gravity(MONSTER& mon, float dt, float prev_x, float pr
 
 void spawn_initial_monsters()
 {
-    for (int i = 0; i < 10; ++i)
+    for (int i = 0; i < MAX_MONSTERS; ++i)
     {
         float angle = static_cast<float>(rand()) / RAND_MAX * 2.f * 3.14159265f;            // 랜덤한 각도 구하기
         float radius = MONSTER_SPAWN_MIN_RADIUS + static_cast<float>(rand()) / RAND_MAX * (MONSTER_SPAWN_MAX_RADIUS - MONSTER_SPAWN_MIN_RADIUS);        // 랜덤한 반지름 구하기
