@@ -10,8 +10,8 @@ enum ITEM_TYPE : unsigned char
     ITEM_RESIN = 2,         // 레진
     ITEM_COMPOUND = 3,      // 화합물
     ITEM_ORGANIC = 4,       // 유기물
-    ITEM_CARBON = 5,        // 탄소 (용해 용광로: 유기물 -> 탄소)          [11/26 추가]
-    ITEM_SMALL_CANISTER = 6,// 소형 용기 (흙 0 ~ SOIL_CAPACITY 저장)       [11/26 추가]
+    ITEM_CARBON = 5,        // 탄소 (용해 용광로: 유기물 -> 탄소)      
+    ITEM_SMALL_CANISTER = 6,// 소형 용기 (흙 0 ~ SOIL_CAPACITY 저장)   
 
     ITEM_COUNT,             // 아이템 종류 수 (배열 크기, 범위 검사용). 실제 아이템 아님
     ITEM_NONE = 255         // 빈 칸
@@ -25,7 +25,7 @@ constexpr int   MAX_DEPOSIT_PIECES = 16;          // 송이 하나의 최대 조
 constexpr float DEPOSIT_PIECE_BASE_SCALE = 0.4f;  // 조각 기본 배율 (메시가 약 1m라서)
 constexpr int   GAUGE_MAX = 100;                  // 게이지가 이만큼 차면 자원 1개
 
-// ---------------------------------------------------------------- 칸 (11/26 추가)
+// ---------------------------------------------------------------- 칸 
 // 인벤토리를 포함해 모든 칸에는 아이템이 1개씩만 들어간다
 constexpr int INVENTORY_SLOTS = 24;
 

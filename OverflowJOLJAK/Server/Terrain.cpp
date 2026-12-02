@@ -114,7 +114,7 @@ void handle_terrain_edit(SESSION* editor, const cs_packet_terrain_edit* pkt)
     if (pkt->m_op == 1)
     {
         std::lock_guard<std::mutex> lock(g_player_lock);
-        if (editor->m_inventory[ITEM_SOIL] <= 0)
+        if (soil_total(editor) <= 0)
         {
             printf("[terrain] 거부: 흙 부족 (client %d)\n", editor->m_id); fflush(stdout);
             return;
@@ -166,24 +166,23 @@ void handle_terrain_edit(SESSION* editor, const cs_packet_terrain_edit* pkt)
         FVoxelField::TrackEditSent(R, session.m_terrain);   // 이 클라가 받은 버전 기록
     }
 
-    // 흙 게이지: 파면 깎인 양만큼 채우고, 쌓으면 쌓은 양만큼 뺌
+    // 흙: 파면 깎인 양만큼 용기에 넣고, 쌓으면 쌓은 양만큼 뺌
     const double units = R.ChangedSum / (2.0 * VoxelEdit::QMAX) * SOIL_UNITS_PER_M3;
-    int& soil = editor->m_inventory[ITEM_SOIL];
 
     if (pkt->m_op == 0)
     {
         editor->m_item_frac[ITEM_SOIL] += units;
         const int whole = static_cast<int>(editor->m_item_frac[ITEM_SOIL]);        // 정수 부분만 지급
-        editor->m_item_frac[ITEM_SOIL] -= whole;                                   // 남은 소수는 통에 남김
-
-        const int give = (std::min)(whole, SOIL_CAPACITY - soil);       // 통이 차면 넘친 흙은 버림
-        if (give > 0) change_item(editor, ITEM_SOIL, +give);
+        editor->m_item_frac[ITEM_SOIL] -= whole;                                   // 남은 소수는 다음에 이어서
+        if (whole > 0) add_soil(editor, whole);                                    // 용기가 없거나 다 차면 버려짐
     }
     else
     {
-        const int cost = (std::min)(static_cast<int>(std::ceil(units)), soil);       // 올림, 가진 것 이상은 못 뺌
-        if (cost > 0) change_item(editor, ITEM_SOIL, -cost);
+        const int cost = static_cast<int>(std::ceil(units));                       // 올림. 가진 것 이상은 take_soil이 알아서 못 뺌
+        if (cost > 0) take_soil(editor, cost);
     }
+
+    resnap_ground_items({ pkt->m_x, pkt->m_y, pkt->m_z }, pkt->m_radius);
 }
 
 void broadcast_terrain_dig(SESSION* editor, const cs_packet_dig* pkt)

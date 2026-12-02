@@ -121,7 +121,7 @@ void handle_player_attack(SESSION* attacker, cs_packet_player_attack* pkt)
         {
             send_packet(&session, &remove_pkt, sizeof(remove_pkt));
         }
-        change_item(attacker, ITEM_SLIME_GEL, +1);          // 죽인 사람에게 젤 1개
+        add_item(attacker, ITEM_SLIME_GEL);                 // 죽인 사람에게 젤 1개
     }
 }
 
@@ -526,6 +526,7 @@ int main()
     std::cout << "[server] listening on port " << LISTEN_PORT << " with " << worker_count << " worker threads\n";
 
     std::thread(monster_ai_tick).detach();      // detach : 정리해야 할 공유 자원이 없을 경우. (알아서 돌아라, 신경 안 쓴다)
+    std::thread(power_loop).detach();
 
     // 추가로 위 코드는 아래 두 줄과 완전히 동일한 코드 (대신 어딘가에 저장을 하지 않아 변수명을 부여할 필요가 없음)
     // std::thread ai_thread(monster_ai_tick);

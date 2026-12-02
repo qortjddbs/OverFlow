@@ -143,6 +143,15 @@ struct EXP_OVER
     enumOperation  m_Operation;
 };
 
+// 빈 칸 N개 (item_slot_net은 공유 헤더라 기본값을 못 넣어서 여기서 만든다)
+template <size_t N>
+std::array<item_slot_net, N> empty_slots()
+{
+    std::array<item_slot_net, N> a{};
+    for (item_slot_net& s : a) s.m_item = ITEM_NONE;
+    return a;
+}
+
 struct SESSION
 {
     int         m_id = 0;
@@ -168,7 +177,7 @@ struct SESSION
 
     std::chrono::steady_clock::time_point m_last_hit_time{};
 
-    std::array<int, ITEM_COUNT> m_inventory{};                      // [아이템 번호] = 개수
+    std::array<item_slot_net, INVENTORY_SLOTS> m_slots = empty_slots<INVENTORY_SLOTS>();     // 가방 24칸. 칸마다 1개
     std::chrono::steady_clock::time_point m_last_dig_time{};        // 마지막으로 받아준 파기/쌓기 시각
     int m_held_object = NO_HOLDER;                                  // 지금 잡고 있는 시설 id (없으면 NO_HOLDER). 한 번에 하나만 잡을 수 있다
     int m_cable_origin = NO_HOLDER;                                 // 잡고 있는 케이블의 원점 시설 id (없으면 NO_HOLDER)
@@ -247,6 +256,15 @@ struct OBJECT
     int m_holder = NO_HOLDER;       // 잡고 있는 플레이어 id
     int m_parent = NO_PARENT;       // 장착된 플랫폼(거주지) id. NO_PARENT면 땅에 놓임
     unsigned char m_slot = 0;       // 부모의 몇 번 슬롯에 꽂혔는지 (m_parent가 NO_PARENT면 의미 없음)
+    unsigned char m_power_state = PWR_NONE;   // 마지막으로 보낸 전력 상태
+    float m_power_ratio = 0.f;                // 마지막으로 보낸 전력 비율 (진행 속도에 곱함)
+    unsigned char m_proc_state = PROC_IDLE;   // 시간 걸리는 일의 상태 (PROCESS_STATE)
+    unsigned char m_proc_detail = 0;          // 프린터: 레시피 번호
+    float m_proc_done = 0.f;                  // 지금까지 채운 U
+    float m_proc_total = 0.f;                 // 완료에 필요한 U
+    std::array<item_slot_net, PRINTER_INPUT_SLOTS> m_in = empty_slots<PRINTER_INPUT_SLOTS>(); // 넣는 칸 (시설마다 in_slots개만 씀)
+    item_slot_net m_out = { ITEM_NONE, 0 };   // 완성 칸 (용광로)
+    int m_proc_owner = -1;                    // 제작을 시작한 플레이어 (결과가 아이템이면 이 사람 가방으로)
 };
 
 // 케이블: a의 a_port번 포트 - b의 b_port번 포트
@@ -270,6 +288,19 @@ inline std::atomic<int> g_next_id{ 1 }; // 클라이언트마다 겹치지 않�
 
 inline std::mutex g_player_lock;                        // g_players 전체를 보호
 inline std::unordered_map<int, SESSION> g_players;   // key = client id
+
+// 땅에 떨어진 자원
+struct GROUND_ITEM
+{
+    int m_id;
+    item_slot_net m_content;
+    V3 m_pos;                                                   // 바닥 위치
+    int m_dropper = -1;                                         // 손으로 버린 사람 (잠깐 다시 못 줍게)
+    std::chrono::steady_clock::time_point m_pickup_after{};
+};
+
+inline std::unordered_map<int, GROUND_ITEM> g_ground_items;    // g_player_lock이 함께 보호 (줍기·버리기는 항상 가방과 같이 바뀐다)
+inline int g_next_ground_id = 0;
 
 inline std::mutex g_monster_lock;
 inline std::vector <MONSTER> g_monsters;

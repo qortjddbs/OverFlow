@@ -154,6 +154,10 @@ static bool process_packet(SESSION* p, int bytes_transferred)
             p->m_roll = pkt->m_roll;
 
             update_position(p);
+            {
+                std::lock_guard<std::mutex> lock(g_player_lock);
+                pickup_ground_items(p);
+            }
 
             std::lock_guard<std::mutex> lock(g_console_lock);
             //std::cout << "[client " << p->m_id << "] pos = (" << p->m_x << ", " << p->m_y << ", " << p->m_z << ")\n";
@@ -220,6 +224,18 @@ static bool process_packet(SESSION* p, int bytes_transferred)
         case PKT_C2S_CABLE_RELEASE:
         {
             handle_cable_release(p, reinterpret_cast<cs_packet_cable_release*>(ptr));
+            break;
+        }
+        case PKT_C2S_CRAFT_CANCEL:
+        {
+            cs_packet_craft_cancel* pkt = reinterpret_cast<cs_packet_craft_cancel*>(ptr);
+            handle_craft_cancel(p, pkt);
+            break;
+        }
+        case PKT_C2S_ITEM_MOVE:
+        {
+            cs_packet_item_move* pkt = reinterpret_cast<cs_packet_item_move*>(ptr);
+            handle_item_move(p, pkt);
             break;
         }
         default:
@@ -330,6 +346,8 @@ void accept_loop()
         send_monster_list(p);
         send_deposit_list(p);
         send_object_list(p);
+        send_ground_items(p);
+        send_inventory(p);
         send_terrain_edit_list(p);
     }
 }
