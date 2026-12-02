@@ -38,6 +38,7 @@ UNetSyncComponent::UNetSyncComponent()
     PrimaryComponentTick.bCanEverTick = true;
     Inventory.SetNumZeroed(ITEM_COUNT);
     Gauges.SetNumZeroed(ITEM_COUNT);
+    InventorySlots.SetNum(INVENTORY_SLOTS);
 }
 
 void UNetSyncComponent::BeginPlay()
@@ -691,7 +692,11 @@ void UNetSyncComponent::ReceiveFromServer()
         }
         case PKT_S2C_OBJECT_ADD:
         {
-            HandleObjectAdd(*reinterpret_cast<const sc_packet_object_add*>(RecvBuffer.GetData()));
+            if (Header->m_size == sizeof(sc_packet_object_add))
+                HandleObjectAdd(*reinterpret_cast<const sc_packet_object_add*>(RecvBuffer.GetData()));
+            else
+                UE_LOG(LogTemp, Error, TEXT("[Object] object_add 크기 불일치 (받음 %d, 예상 %d) - 서버와 공용 헤더 버전이 다름"),
+                    Header->m_size, (int32)sizeof(sc_packet_object_add));
             break;
         }
         case PKT_S2C_OBJECT_MOVE:
@@ -714,6 +719,78 @@ void UNetSyncComponent::ReceiveFromServer()
             HandleCraftResult(*reinterpret_cast<const sc_packet_craft_result*>(RecvBuffer.GetData()));
             break;
         }
+        case PKT_S2C_MODULE_ATTACH:
+        {
+            if (Header->m_size >= sizeof(sc_packet_module_attach))
+                HandleModuleAttach(*reinterpret_cast<const sc_packet_module_attach*>(RecvBuffer.GetData()));
+            break;
+        }
+        case PKT_S2C_MOUNT_RESULT:
+        {
+            if (Header->m_size >= sizeof(sc_packet_mount_result))
+                HandleMountResult(*reinterpret_cast<const sc_packet_mount_result*>(RecvBuffer.GetData()));
+            break;
+        }
+        case PKT_S2C_CABLE:
+        {
+            if (Header->m_size >= sizeof(sc_packet_cable))
+                HandleCable(*reinterpret_cast<const sc_packet_cable*>(RecvBuffer.GetData()));
+            break;
+        }
+        case PKT_S2C_CABLE_HOLD:
+        {
+            if (Header->m_size >= sizeof(sc_packet_cable_hold))
+                HandleCableHold(*reinterpret_cast<const sc_packet_cable_hold*>(RecvBuffer.GetData()));
+            break;
+        }
+        case PKT_S2C_CABLE_DRAG:
+        {
+            if (Header->m_size >= sizeof(sc_packet_cable_drag))
+                HandleCableDrag(*reinterpret_cast<const sc_packet_cable_drag*>(RecvBuffer.GetData()));
+            break;
+        }
+        case PKT_S2C_POWER_STATE:
+        {
+            if (Header->m_size >= sizeof(sc_packet_power_state))
+                HandlePowerState(*reinterpret_cast<const sc_packet_power_state*>(RecvBuffer.GetData()));
+            break;
+        }
+        case PKT_S2C_PROCESS_STATE:
+        {
+            if (Header->m_size >= sizeof(sc_packet_process_state))
+                HandleProcessState(*reinterpret_cast<const sc_packet_process_state*>(RecvBuffer.GetData()));
+            break;
+        }
+        case PKT_S2C_PLAYER_POWER:
+        {
+            if (Header->m_size >= sizeof(sc_packet_player_power))
+                HandlePlayerPower(*reinterpret_cast<const sc_packet_player_power*>(RecvBuffer.GetData()));
+            break;
+        }
+        case PKT_S2C_SLOT:
+        {
+            if (Header->m_size >= sizeof(sc_packet_slot))
+                HandleSlot(*reinterpret_cast<const sc_packet_slot*>(RecvBuffer.GetData()));
+            break;
+        }
+        case PKT_S2C_MOVE_RESULT:
+        {
+            if (Header->m_size >= sizeof(sc_packet_move_result))
+                HandleMoveResult(*reinterpret_cast<const sc_packet_move_result*>(RecvBuffer.GetData()));
+            break;
+        }
+        case PKT_S2C_GROUND_ITEM_ADD:
+        {
+            if (Header->m_size >= sizeof(sc_packet_ground_item_add))
+                HandleGroundItemAdd(*reinterpret_cast<const sc_packet_ground_item_add*>(RecvBuffer.GetData()));
+            break;
+        }
+        case PKT_S2C_GROUND_ITEM_REMOVE:
+        {
+            if (Header->m_size >= sizeof(sc_packet_ground_item_remove))
+                HandleGroundItemRemove(*reinterpret_cast<const sc_packet_ground_item_remove*>(RecvBuffer.GetData()));
+            break;
+        }
         default:
             break;
         }
@@ -731,6 +808,7 @@ void UNetSyncComponent::TickComponent(float DeltaTime, ELevelTick TickType,
     ReceiveFromServer();
     InterpolateRemotePlayers(DeltaTime);
     InterpolateMonsters(DeltaTime);
+    TickModule(DeltaTime);
 }
 
 void UNetSyncComponent::AddPlayer(int32 Id, int32 Visual, const FVector& Location, const FRotator& Rotation)
@@ -1145,6 +1223,12 @@ void UNetSyncComponent::HandleObjectAdd(const sc_packet_object_add& Pkt)
     Obj->HolderId = Pkt.m_holder;
     PlacedObjects.Add(Pkt.m_id, Obj);
 
+    // 장착된 모듈이면 부모 슬롯에 붙인다 (서버는 부모를 먼저 보낸다)
+    if (Pkt.m_parent != NO_PARENT)
+        AttachToSlot(Obj, Pkt.m_parent, Pkt.m_slot);
+    else
+        Obj->OnAttachChanged(false);
+
     UE_LOG(LogTemp, Warning, TEXT("[Object] 스폰 완료 id=%d 위치=%s"), Pkt.m_id, *Obj->GetActorLocation().ToString());
 }
 
@@ -1154,16 +1238,24 @@ void UNetSyncComponent::HandleObjectMove(const sc_packet_object_move& Pkt)
 
     if (APlacedObject** Found = PlacedObjects.Find(Pkt.m_id))
     {
-        if (IsValid(*Found))
-        {
-            (*Found)->HolderId = Pkt.m_holder;
-            (*Found)->SetActorTransform(MakeObjTransform(Pkt.m_t));
-        }
+        APlacedObject* Obj = *Found;
+        if (!IsValid(Obj)) return;
+
+        // 땅에 놓인 것으로 확정 -> 혹시 붙어 있으면 뗀다
+        if (Obj->IsAttached() && Pkt.m_holder == NO_HOLDER) DetachFromSlot(Obj);
+
+        Obj->HolderId = Pkt.m_holder;
+        Obj->SetActorTransform(MakeObjTransform(Pkt.m_t));      // 장착된 모듈은 붙어 있어서 같이 움직인다
+        if (Pkt.m_holder == NO_HOLDER)
+            UE_LOG(LogTemp, Warning, TEXT("[Object] 위치 확정 id=%d 위치=%s"), Pkt.m_id, *Obj->GetActorLocation().ToString());
     }
 }
 
 void UNetSyncComponent::HandleObjectRemove(const sc_packet_object_remove& Pkt)
 {
+    if (DragObjectId == Pkt.m_id && DragMode != EDragMode::None) EndDrag();
+    RemoveCablesOf(Pkt.m_id);
+
     if (APlacedObject** Found = PlacedObjects.Find(Pkt.m_id))
     {
         if (IsValid(*Found)) (*Found)->Destroy();
@@ -1173,9 +1265,24 @@ void UNetSyncComponent::HandleObjectRemove(const sc_packet_object_remove& Pkt)
 
 void UNetSyncComponent::HandleObjectHold(const sc_packet_object_hold& Pkt)
 {
-    if (APlacedObject** Found = PlacedObjects.Find(Pkt.m_id))
-        if (IsValid(*Found))
-            (*Found)->HolderId = Pkt.m_holder;
+    APlacedObject* Obj = FindObjectById(Pkt.m_id);
+    if (!Obj) return;
+
+    // 내 잡기 요청의 답: 첫 hold가 나면 성공, 아니면 실패
+    if (DragMode == EDragMode::PendingObject && Pkt.m_id == DragObjectId)
+    {
+        if (Pkt.m_holder == MyId) BeginObjectGrab(Obj);
+        else                       EndDrag();
+    }
+    // 내가 끌던 것이 놓임으로 확정
+    else if (DragMode == EDragMode::Object && Pkt.m_id == DragObjectId && Pkt.m_holder != MyId)
+    {
+        EndDrag();
+    }
+
+    Obj->HolderId = Pkt.m_holder;
+    if (Pkt.m_holder == NO_HOLDER) Obj->SetActorEnableCollision(true);
+    Obj->OnHoldChanged(Pkt.m_holder);
 }
 
 void UNetSyncComponent::HandleCraftResult(const sc_packet_craft_result& Pkt)
@@ -1190,10 +1297,12 @@ TArray<FRecipeInfo> UNetSyncComponent::GetRecipesForStation(int32 StationType) c
     {
         const Recipe& R = RECIPES[i];
         if (R.station != StationType) continue;
+        if (R.output_kind == OUT_ITEM) continue;     // 아이템 결과 레시피(소형 용기)는 서버가 24칸 작업 전까지 막아 둠
 
         FRecipeInfo Info;
         Info.RecipeId = R.id;
         Info.StationType = R.station;
+        Info.OutputKind = R.output_kind;
         Info.OutputType = R.output;
         for (int32 k = 0; k < R.num_inputs; ++k)
         {
@@ -1219,16 +1328,35 @@ bool UNetSyncComponent::CanCraft(int32 RecipeId) const
 
 void UNetSyncComponent::RequestCraft(int32 PrinterId, int32 RecipeId)
 {
-    if (!Socket) return;
-
     cs_packet_craft P{};
     P.m_size = sizeof(P);
     P.m_type = PKT_C2S_CRAFT;
     P.m_printer_id = PrinterId;
     P.m_recipe = static_cast<unsigned char>(RecipeId);
+    SendPacket(P);
+}
 
+void UNetSyncComponent::RequestCraftCancel(int32 PrinterId)
+{
+    cs_packet_craft_cancel P{};
+    P.m_size = sizeof(P);
+    P.m_type = PKT_C2S_CRAFT_CANCEL;
+    P.m_printer_id = PrinterId;
+    SendPacket(P);
+}
+
+void UNetSyncComponent::SendRaw(const void* Data, int32 Size)
+{
+    if (!Socket) return;
     int32 Sent = 0;
-    Socket->Send(reinterpret_cast<const uint8*>(&P), sizeof(P), Sent);
+    if (!Socket->Send(static_cast<const uint8*>(Data), Size, Sent) || Sent != Size)
+        UE_LOG(LogTemp, Warning, TEXT("NetSyncComponent: send failed (%d/%d)"), Sent, Size);
+}
+
+APlacedObject* UNetSyncComponent::FindObjectById(int32 ObjectId) const
+{
+    APlacedObject* const* Found = PlacedObjects.Find(ObjectId);
+    return (Found && IsValid(*Found)) ? *Found : nullptr;
 }
 
 bool UNetSyncComponent::FindObjectRow(int32 ObjectType, FObjectRow& OutRow) const
@@ -1270,13 +1398,16 @@ FText UNetSyncComponent::GetCraftResultText(int32 Result) const
 {
     switch (Result)
     {
-    case CRAFT_OK:            return FText::FromString(TEXT("제작 완료"));
+    case CRAFT_OK:            return FText::FromString(TEXT("제작 시작"));
     case CRAFT_BAD_RECIPE:    return FText::FromString(TEXT("알 수 없는 레시피"));
     case CRAFT_BAD_PRINTER:   return FText::FromString(TEXT("시설을 찾을 수 없음"));
     case CRAFT_WRONG_STATION: return FText::FromString(TEXT("이 시설에서 만들 수 없음"));
     case CRAFT_TOO_FAR:       return FText::FromString(TEXT("시설에서 너무 멂"));
     case CRAFT_NO_MATERIAL:   return FText::FromString(TEXT("재료 부족"));
     case CRAFT_NO_SPACE:      return FText::FromString(TEXT("놓을 공간이 없음"));
+    case CRAFT_NOT_ACTIVE:    return FText::FromString(TEXT("시설을 옮기는 중이라 사용할 수 없음"));
+    case CRAFT_BUSY:          return FText::FromString(TEXT("이미 제작 중"));
+    case CRAFT_NOT_RUNNING:   return FText::FromString(TEXT("제작 중이 아님"));
     default:                  return FText::FromString(TEXT("제작 실패"));
     }
 }

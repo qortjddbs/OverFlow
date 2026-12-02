@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include "CoreMinimal.h"
 #include "Engine/DataTable.h"
@@ -34,6 +34,7 @@ struct FRecipeInfo
     GENERATED_BODY()
     UPROPERTY(BlueprintReadOnly) int32 RecipeId = 0;
     UPROPERTY(BlueprintReadOnly) int32 StationType = 0;     // 만드는 시설
-    UPROPERTY(BlueprintReadOnly) int32 OutputType = 0;      // 만들어지는 시설
+    UPROPERTY(BlueprintReadOnly) int32 OutputKind = 0;      // 0 = 시설(DT_Objects), 1 = 아이템(DT_Items)
+    UPROPERTY(BlueprintReadOnly) int32 OutputType = 0;      // 만들어지는 시설 / 아이템 번호
     UPROPERTY(BlueprintReadOnly) TArray<FRecipeInputInfo> Inputs;
 };

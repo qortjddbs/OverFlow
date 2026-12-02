@@ -488,6 +488,9 @@ void AMyCharacter::OnPrimaryAction()
 {
     AWeaponBase* W = Cast<AWeaponBase>(EquippedWeapon);
     if (!W) return;
+    // facility / cable drag uses the left button: no fire, no dig
+    if (UNetSyncComponent* Net = FindComponentByClass<UNetSyncComponent>())
+        if (Net->ShouldBlockPrimaryAction()) return;
     switch (W->CurrentMode)
     {
     case EWeaponMode::Attack:

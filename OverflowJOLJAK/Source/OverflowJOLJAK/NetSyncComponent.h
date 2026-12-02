@@ -4,6 +4,7 @@
 #include "Components/ActorComponent.h"
 #include "Inventory/ItemTypes.h"
 #include "Craft/CraftTypes.h"
+#include "InputCoreTypes.h"
 
 #include "NetSyncComponent.generated.h"
 
@@ -17,6 +18,11 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnMonsterAttack, int32, MonsterId,
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FOnItemChanged, int32, ItemId, int32, Delta, int32, Total);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnGaugeChanged, int32, ItemId, float, Ratio);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FOnCraftResult, int32, RecipeId, int32, Result, int32, ObjectId);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnMountResult, int32, Result);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnMoveResult, int32, Result);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FOnSlotChanged, int32, Kind, int32, OwnerId, int32, Slot);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnPlayerPowerChanged, float, Power, float, Rate);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnProcessChanged, int32, ObjectId, int32, State);
 
 UCLASS(ClassGroup = (Custom), meta = (BlueprintSpawnableComponent))
 class OVERFLOWJOLJAK_API UNetSyncComponent : public UActorComponent
@@ -145,6 +151,87 @@ public:
     UFUNCTION(BlueprintPure, Category = "Craft")
     FText GetCraftResultText(int32 Result) const;
 
+    // 제작 취소 (프린터만)
+    UFUNCTION(BlueprintCallable, Category = "Craft")
+    void RequestCraftCancel(int32 PrinterId);
+
+    UFUNCTION(BlueprintPure, Category = "Craft")
+    APlacedObject* FindObjectById(int32 ObjectId) const;
+
+    UPROPERTY(BlueprintAssignable, Category = "Craft")
+    FOnProcessChanged OnProcessChanged;                 // 시설 진행 상태가 바뀜 (가방 제작은 ObjectId = -2)
+
+    // 가방 제작 진행률 0~1
+    UFUNCTION(BlueprintPure, Category = "Craft")
+    float GetBackpackProgress() const;
+
+
+    // ---------- 끌기 / 장착 / 케이블 (NetSyncModule.cpp) ----------
+    // 이 키를 누르는 동안 끈다: 포트를 보고 누르면 전선, 시설을 보고 누르면 시설. 떼면 놓기
+    UPROPERTY(EditAnywhere, Category = "Module")
+    FKey GrabKey = EKeys::LeftMouseButton;
+
+    // 지금 왼쪽 버튼을 끌기에 쓰는 중이거나 잡을 수 있는 것을 보고 있음 -> 무기 발사/파기를 막는다
+    UFUNCTION(BlueprintPure, Category = "Module")
+    bool ShouldBlockPrimaryAction() const;
+
+    UPROPERTY(EditAnywhere, Category = "Module")
+    float PortPickRadius = 60.f;                        // 조준점에서 이 거리 안의 포트를 고른다
+
+    UPROPERTY(EditAnywhere, Category = "Module")
+    float DragHeightOffset = 0.f;                       // 끄는 동안 땅에서 띄우는 높이 (cm)
+
+    UPROPERTY(EditAnywhere, Category = "Module")
+    FVector PlanetCenter = FVector::ZeroVector;
+
+
+    // 끄는 중인지 (InstalledModuleInteractionComponent가 이 이름으로 읽어서 안내를 숨긴다)
+    UPROPERTY(BlueprintReadOnly, Category = "Module")
+    bool bIsDragging = false;
+
+    UFUNCTION(BlueprintCallable, Category = "Module")
+    void ToggleGrab();
+
+    UFUNCTION(BlueprintPure, Category = "Module")
+    bool IsHoldingObject() const;
+
+    UFUNCTION(BlueprintPure, Category = "Module")
+    bool IsHoldingCable() const;
+
+    UPROPERTY(BlueprintAssignable, Category = "Module")
+    FOnMountResult OnMountResult;                       // 장착/케이블 결과 (0 = 성공)
+
+    UFUNCTION(BlueprintPure, Category = "Module")
+    FText GetMountResultText(int32 Result) const;
+
+
+    // ---------- 칸 / 가방 동력 ----------
+    // 가방 24칸 (sc_packet_slot 기준)
+    UFUNCTION(BlueprintPure, Category = "Inventory")
+    TArray<FItemSlotInfo> GetInventorySlots() const { return InventorySlots; }
+
+    // Kind: 0 가방, 1 시설 넣는 칸, 2 시설 완성 칸, 3 땅(목적지만)
+    UFUNCTION(BlueprintCallable, Category = "Inventory")
+    void RequestItemMove(int32 SrcKind, int32 SrcId, int32 SrcSlot, int32 DstKind, int32 DstId, int32 DstSlot);
+
+    UPROPERTY(BlueprintAssignable, Category = "Inventory")
+    FOnSlotChanged OnSlotChanged;
+
+    UPROPERTY(BlueprintAssignable, Category = "Inventory")
+    FOnMoveResult OnMoveResult;
+
+    UFUNCTION(BlueprintPure, Category = "Inventory")
+    FText GetMoveResultText(int32 Result) const;
+
+    UFUNCTION(BlueprintPure, Category = "Power")
+    float GetPlayerPower() const;                       // 0 ~ PLAYER_POWER_MAX
+
+    UFUNCTION(BlueprintPure, Category = "Power")
+    float GetPlayerPowerRatio() const;
+
+    UPROPERTY(BlueprintAssignable, Category = "Power")
+    FOnPlayerPowerChanged OnPlayerPowerChanged;
+
 
 private:
     TArray<int32> Inventory;
@@ -266,4 +353,92 @@ private:
     void HandleObjectRemove(const struct sc_packet_object_remove& Pkt);
     void HandleObjectHold(const struct sc_packet_object_hold& Pkt);
     void HandleCraftResult(const struct sc_packet_craft_result& Pkt);
+
+    // 패킷 보내기 공용
+    void SendRaw(const void* Data, int32 Size);
+    template <typename T> void SendPacket(const T& P) { SendRaw(&P, sizeof(T)); }
+
+    // ---------- 장착 / 케이블 / 전력 / 진행 / 칸 (NetSyncModule.cpp) ----------
+    void HandleModuleAttach(const struct sc_packet_module_attach& Pkt);
+    void HandleMountResult(const struct sc_packet_mount_result& Pkt);
+    void HandleCable(const struct sc_packet_cable& Pkt);
+    void HandleCableHold(const struct sc_packet_cable_hold& Pkt);
+    void HandleCableDrag(const struct sc_packet_cable_drag& Pkt);
+    void HandlePowerState(const struct sc_packet_power_state& Pkt);
+    void HandleProcessState(const struct sc_packet_process_state& Pkt);
+    void HandlePlayerPower(const struct sc_packet_player_power& Pkt);
+    void HandleSlot(const struct sc_packet_slot& Pkt);
+    void HandleMoveResult(const struct sc_packet_move_result& Pkt);
+    void HandleGroundItemAdd(const struct sc_packet_ground_item_add& Pkt);
+    void HandleGroundItemRemove(const struct sc_packet_ground_item_remove& Pkt);
+
+    // 모듈을 부모 플랫폼 슬롯에 붙인다 / 뗀다 (부모가 움직이면 자동으로 따라감)
+    void AttachToSlot(APlacedObject* Module, int32 ParentId, int32 Slot);
+    void DetachFromSlot(APlacedObject* Module);
+    bool IsSlotTaken(int32 ParentId, int32 Slot, int32 IgnoreId) const;
+    bool IsPortTaken(int32 ObjId, int32 Port) const;
+
+    // 조준
+    bool AimTrace(float Range, FHitResult& OutHit, const AActor* IgnoreExtra) const;
+    bool FindAimedPort(int32& OutObj, int32& OutPort, int32 ExcludeObj, bool bRequireFree) const;
+    void GetAim(FVector& OutEye, FVector& OutDir) const;
+    FVector ClampFromPlayer(const FVector& Point, float Range) const;
+
+    // 케이블 연결 상태 (그리기는 시설 블루프린트)
+    struct FCableView
+    {
+        int32 A = -1, APort = 0, B = -1, BPort = 0;
+    };
+    TArray<FCableView> Cables;
+
+    struct FHeldCableView                               // 누군가 끄는 중인 케이블 (원점으로 식별)
+    {
+        int32 Origin = -1, OriginPort = 0, Holder = -1;
+        FVector End = FVector::ZeroVector;
+    };
+    TArray<FHeldCableView> HeldCables;
+
+    void RemoveCable(int32 A, int32 APort, int32 B, int32 BPort);
+    void RemoveCablesOf(int32 ObjId);
+    FHeldCableView* FindHeldCable(int32 Origin, int32 OriginPort);
+    void ClearHeldCable(int32 Origin, int32 OriginPort);
+
+    // 내 끌기 상태
+    enum class EDragMode : uint8 { None, PendingObject, Object, PendingCable, Cable };
+    EDragMode DragMode = EDragMode::None;
+    int32 DragObjectId = -1;
+    int32 CableOrigin = -1;
+    int32 CableOriginPort = 0;
+    double PendingSince = 0.0;
+    bool   bReleaseOnGrant = false;     // 서버 답을 기다리는 중에 버튼을 뗌 -> 잡히자마자 놓기
+    bool   bGrabPressUsed = false;      // 이번 누름이 잡기로 쓰였음 (뗄 때까지 발사/파기 막기)
+    bool   IsAimingAtGrabbable() const;
+    double LastDragSendTime = 0.0;
+    FVector DragPos = FVector::ZeroVector;
+    FVector DragForward = FVector::ForwardVector;
+    int32 SnapParent = -1;
+    int32 SnapSlot = 0;
+
+    void TickModule(float DeltaTime);
+    void BeginObjectGrab(APlacedObject* Obj);
+    void UpdateObjectDrag();
+    void ReleaseObject();
+    void UpdateCableDrag();
+    void ReleaseCable();
+    void EndDrag();
+
+    // 칸 / 동력 / 가방 진행
+    TArray<FItemSlotInfo> InventorySlots;
+
+    float  PlayerPower = 0.f;
+    float  PlayerPowerRate = 0.f;
+    double PlayerPowerTime = 0.0;
+
+    int32  BackpackState = 0;
+    float  BackpackDone = 0.f;
+    float  BackpackTotal = 0.f;
+    double BackpackTime = 0.0;
+
+    UPROPERTY()
+    TMap<int32, AActor*> GroundItems;
 };

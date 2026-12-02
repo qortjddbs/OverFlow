@@ -43,6 +43,9 @@ namespace
     bool IsInstalledInPlatform(const AActor* Module)
     {
         if (!IsValid(Module)) return false;
+        // 서버 동기화 시설: 슬롯 장착 여부를 서버가 알려 준 값(ParentId)으로 판단
+        if (const APlacedObject* Placed = Cast<APlacedObject>(Module))
+            if (Placed->IsAttached()) return true;
         const AActor* Platform = ReadActor(Module, TEXT("CurrentPlatform"));
         const int32 Slot = static_cast<int32>(ReadNumber(Module, TEXT("CurrentSlot"), -1));
         if (!IsValid(Platform) || Slot < 0) return false;
@@ -59,6 +62,15 @@ namespace
             // A platform can also be an APlacedObject. Resolve its occupant before
             // checking the facility type, so platform collision cannot hide the UI.
             Module = ReadActor(HitActor, TEXT("Slot0Occupant"));
+
+            // 서버 동기화 플랫폼: 슬롯에 붙어 있는 시설(자식 액터)을 찾는다
+            if (!Module)
+            {
+                TArray<AActor*> Children;
+                HitActor->GetAttachedActors(Children);
+                for (AActor* Child : Children)
+                    if (Cast<APlacedObject>(Child)) { Module = Child; break; }
+            }
         }
         if (!IsInstalledInPlatform(Module)) return nullptr;
 
