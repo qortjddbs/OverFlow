@@ -487,6 +487,88 @@ static void finish_print(int printer_id)
     broadcast_process(pr);
 }
 
+// 잠금 필요 없음 (표만 읽는다)
+static const FuelDef* find_fuel(unsigned char item)
+{
+    for (const FuelDef& f : FUELS)
+        if (f.item == item) return &f;
+    return nullptr;
+}
+
+// 잠금 필요 없음 (표만 읽는다)
+static const SmeltRecipe* find_smelt(unsigned char item)
+{
+    for (const SmeltRecipe& r : SMELT_RECIPES)
+        if (r.input == item) return &r;
+    return nullptr;
+}
+
+// 이 시설 넣는 칸에 item을 넣을 수 있는지. 프린터는 아무거나 (레시피는 [제작] 때 검사)
+// 잠금 필요 없음 (표만 읽는다)
+static bool in_slot_accepts(unsigned char obj_type, unsigned char item)
+{
+    if (obj_type == OBJ_SMALL_GENERATOR)  return find_fuel(item) != nullptr;
+    if (obj_type == OBJ_SMELTING_FURNACE) return find_smelt(item) != nullptr;
+    return true;
+}
+
+// 발전기·용광로는 넣자마자 시작한다 (넣은 건 뺄 수 없다). 프린터는 [제작] 버튼으로 시작하므로 아무것도 안 함
+// g_player_lock -> g_object_lock을 잡은 상태에서 부를 것
+static void start_on_insert(OBJECT& o)
+{
+    const unsigned char item = o.m_in[0].m_item;
+    if (o.m_type == OBJ_SMALL_GENERATOR)
+    {
+        o.m_proc_state = PROC_RUNNING;                  // 전력과 무관하게 탄다
+        o.m_proc_total = find_fuel(item)->energy;
+    }
+    else if (o.m_type == OBJ_SMELTING_FURNACE)
+    {
+        if (o.m_out.m_item != ITEM_NONE)  o.m_proc_state = PROC_BLOCKED;
+        else                              o.m_proc_state = (o.m_power_ratio > 0.f) ? PROC_RUNNING : PROC_PAUSED;
+        o.m_proc_total = find_smelt(item)->energy;
+    }
+    else return;
+
+    o.m_proc_detail = item;
+    o.m_proc_done = 0.f;
+    broadcast_process(o);
+}
+
+// 발전기 연료가 다 탐: 넣는 칸을 비운다
+// g_player_lock -> g_object_lock을 잡은 상태에서 부를 것
+static void finish_burn(OBJECT& o)
+{
+    o.m_in[0] = { ITEM_NONE, 0 };
+    broadcast_object_slot(o, CONT_OBJECT_IN, 0);
+    o.m_proc_state = PROC_IDLE;
+    o.m_proc_done = o.m_proc_total;
+    broadcast_process(o);
+}
+
+// 용광로 제련 완료: 넣는 칸 -> 완성 칸 (완성 칸이 빈 것은 power_tick이 확인한 뒤에만 부른다)
+// g_player_lock -> g_object_lock을 잡은 상태에서 부를 것
+static void finish_smelt(OBJECT& o)
+{
+    o.m_out = { find_smelt(o.m_proc_detail)->output, 0 };
+    o.m_in[0] = { ITEM_NONE, 0 };
+    broadcast_object_slot(o, CONT_OBJECT_IN, 0);
+    broadcast_object_slot(o, CONT_OBJECT_OUT, 0);
+    o.m_proc_state = PROC_IDLE;
+    o.m_proc_done = o.m_proc_total;
+    broadcast_process(o);
+}
+
+// 시설 종류에 맞는 완료 처리
+// g_player_lock -> g_object_lock을 잡은 상태에서 부를 것
+static void finish_process(int id)
+{
+    OBJECT& o = g_objects[id];
+    if (o.m_type == OBJ_SMALL_GENERATOR)       finish_burn(o);
+    else if (o.m_type == OBJ_SMELTING_FURNACE) finish_smelt(o);
+    else                                       finish_print(id);
+}
+
 // 제작 취소 (프린터만. 용광로는 취소 없음): 재료는 넣는 칸에 그대로 남고 잠금만 풀린다
 // 잠금 순서: 플레이어 -> 시설 (handle_craft와 같음)
 void handle_craft_cancel(SESSION* p, const cs_packet_craft_cancel* pkt)
@@ -546,11 +628,13 @@ static unsigned char do_item_move(SESSION* p, const cs_packet_item_move* m)
             if (!within_reach(p, o)) return MOVE_TOO_FAR;
             if (o.m_proc_state != PROC_IDLE) return MOVE_LOCKED;
             if (o.m_in[m->m_dst_slot].m_item != ITEM_NONE) return MOVE_TARGET_TAKEN;
+            if (!in_slot_accepts(o.m_type, src.m_item)) return MOVE_NOT_ALLOWED;
 
             o.m_in[m->m_dst_slot] = src;
             src = { ITEM_NONE, 0 };
             send_inventory_slot(p, m->m_src_slot);
             broadcast_object_slot(o, CONT_OBJECT_IN, m->m_dst_slot);
+            start_on_insert(o);
             return MOVE_OK;
         }
         return MOVE_BAD_TARGET;
@@ -848,11 +932,11 @@ static void unite(std::unordered_map<int, int>& up, int a, int b)
     up[find_root(up, a)] = find_root(up, b);
 }
 
-// 지금 이 시설이 전력망에 내보내는 양 (U/s)
+// 지금 이 시설이 전력망에 내보내는 양 (U/s). 발전기는 연료가 탈 때만
 // g_object_lock을 잡은 상태에서 부를 것
 static float supply_of(const OBJECT& o)
 {
-    if (o.m_type == OBJ_SMALL_GENERATOR) return 0.f;    // 8단계: 연료가 탈 때만 produce
+    if (o.m_type == OBJ_SMALL_GENERATOR && o.m_proc_state != PROC_RUNNING) return 0.f;
     return OBJECT_SPECS[o.m_type].produce;
 }
 
@@ -926,13 +1010,26 @@ static void power_tick()
         fflush(stdout);
     }
 
-    // 4. 걸려 있는 일을 전력 비율만큼 진행
+    // 4. 걸려 있는 일을 진행
+    //    발전기: 전력과 무관하게 produce로 탄다
+    //    용광로: 완성 칸이 차 있으면 BLOCKED (진행도 요구도 없음)
+    //    그 외: 전력 비율만큼 (0이면 PAUSED)
     std::vector<int> finished;
     for (auto& [id, o] : g_objects)
     {
-        if (o.m_proc_state != PROC_RUNNING && o.m_proc_state != PROC_PAUSED) continue;
+        if (o.m_proc_state == PROC_IDLE) continue;
+        const ObjectSpec& spec = OBJECT_SPECS[o.m_type];
 
-        const unsigned char next = (o.m_power_ratio > 0.f) ? PROC_RUNNING : PROC_PAUSED;
+        unsigned char next;
+        float rate;
+        if (o.m_type == OBJ_SMALL_GENERATOR) { next = PROC_RUNNING; rate = spec.produce; }
+        else if (o.m_out.m_item != ITEM_NONE) { next = PROC_BLOCKED; rate = 0.f; }
+        else
+        {
+            next = (o.m_power_ratio > 0.f) ? PROC_RUNNING : PROC_PAUSED;
+            rate = spec.consume * o.m_power_ratio;
+        }
+
         if (next != o.m_proc_state)
         {
             o.m_proc_state = next;
@@ -940,12 +1037,12 @@ static void power_tick()
         }
         if (next != PROC_RUNNING) continue;
 
-        o.m_proc_done += OBJECT_SPECS[o.m_type].consume * o.m_power_ratio * POWER_TICK;
+        o.m_proc_done += rate * POWER_TICK;
         if (o.m_proc_done >= o.m_proc_total) finished.push_back(id);
     }
 
     // 완료 처리는 반복이 끝난 뒤에 (place_object가 g_objects에 추가하면 반복 중인 목록이 깨진다)
-    for (int id : finished) finish_print(id);
+    for (int id : finished) finish_process(id);
 }
 
 // 별도 쓰레드가 실행 (main에서 시작)
