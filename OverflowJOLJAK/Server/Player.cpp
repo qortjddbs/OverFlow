@@ -1,4 +1,4 @@
-#include "Player.h"
+﻿#include "Player.h"
 #include "Network.h"
 #include "Terrain.h"
 
@@ -148,18 +148,18 @@ static sc_packet_ground_item_add make_ground_add(const GROUND_ITEM& g)
     return ga;
 }
 
-// s의 발밑에 떨어뜨리고 모두에게 알린다
+// pos 아래 바닥에 떨어뜨리고 모두에게 알린다. dropper는 GROUND_PICKUP_DELAY초 동안 못 줍는다 (-1이면 누구나 바로)
 // g_player_lock을 잡은 상태에서 부를 것
-void drop_to_ground(SESSION* s, item_slot_net content, bool by_hand)
+void drop_at(V3 pos, item_slot_net content, int dropper)
 {
     GROUND_ITEM g;
     g.m_id = g_next_ground_id++;
     g.m_content = content;
-    g.m_pos = { s->m_x, s->m_y, s->m_z };
-    snap_to_ground(g.m_pos.x, g.m_pos.y, g.m_pos.z);               // 못 찾으면 플레이어 위치 그대로
-    if (by_hand)
+    g.m_pos = pos;
+    snap_to_ground(g.m_pos.x, g.m_pos.y, g.m_pos.z);               // 못 찾으면 pos 그대로
+    if (dropper >= 0)
     {
-        g.m_dropper = s->m_id;
+        g.m_dropper = dropper;
         g.m_pickup_after = std::chrono::steady_clock::now()
             + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<float>(GROUND_PICKUP_DELAY));
     }
@@ -168,8 +168,15 @@ void drop_to_ground(SESSION* s, item_slot_net content, bool by_hand)
     const sc_packet_ground_item_add ga = make_ground_add(g);
     for (auto& [pid, sess] : g_players) send_packet(&sess, &ga, sizeof(ga));
 
-    printf("[ground] 자원 %d 생성 (item %d, client %d 발밑)\n", g.m_id, content.m_item, s->m_id);
+    printf("[ground] 자원 %d 생성 (item %d)\n", g.m_id, content.m_item);
     fflush(stdout);
+}
+
+// s의 발밑에 떨어뜨린다
+// g_player_lock을 잡은 상태에서 부를 것
+void drop_to_ground(SESSION* s, item_slot_net content, bool by_hand)
+{
+    drop_at({ s->m_x, s->m_y, s->m_z }, content, by_hand ? s->m_id : -1);
 }
 
 // s 주변 GROUND_PICKUP_RANGE_CM 안의 자원을 빈 칸이 있는 만큼 줍는다

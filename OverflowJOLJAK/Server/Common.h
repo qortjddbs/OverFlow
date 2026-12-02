@@ -263,7 +263,8 @@ struct OBJECT
     float m_proc_done = 0.f;                  // 지금까지 채운 U
     float m_proc_total = 0.f;                 // 완료에 필요한 U
     std::array<item_slot_net, PRINTER_INPUT_SLOTS> m_in = empty_slots<PRINTER_INPUT_SLOTS>(); // 넣는 칸 (시설마다 in_slots개만 씀)
-    item_slot_net m_out = { ITEM_NONE, 0 };                                                    // 완성 칸 (용광로)
+    item_slot_net m_out = { ITEM_NONE, 0 };   // 완성 칸 (용광로)
+    int m_proc_owner = -1;                    // 제작을 시작한 플레이어 (결과가 아이템이면 이 사람 가방으로)
 };
 
 // 케이블: a의 a_port번 포트 - b의 b_port번 포트

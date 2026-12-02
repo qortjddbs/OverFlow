@@ -13,6 +13,7 @@ int  take_soil(SESSION* s, int amount);                                     // �
 void update_position(SESSION* me);                                          // 이동 패킷 처리에서
 void add_player_notification(SESSION* p);                                    // 접속 시
 void broadcast_fire_event(SESSION* shooter, const cs_packet_player_fire* pkt); // 발사 패킷 처리에서
+void drop_at(V3 pos, item_slot_net content, int dropper);                   // dropper는 잠깐 못 줍는다 (-1이면 없음)
 void drop_to_ground(SESSION* s, item_slot_net content, bool by_hand);       // by_hand면 버린 본인은 잠깐 못 줍는다
 void pickup_ground_items(SESSION* s);                                       // 이동 패킷마다
 void resnap_ground_items(V3 center, float radius);                          // 지형이 바뀐 뒤

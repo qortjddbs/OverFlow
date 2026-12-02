@@ -414,10 +414,6 @@ void handle_craft(SESSION* p, const cs_packet_craft* pkt)
     if (r >= RECIPE_COUNT) { send_craft_result(p, r, CRAFT_BAD_RECIPE, -1); return; }
     const Recipe& rec = RECIPES[r];
 
-    // 결과가 아이템인 레시피(소형 용기 5, 6번)는 인벤토리 24칸 작업 전까지 거절
-    // 안 막으면 아이템 번호 6(소형 용기)이 시설 번호 6(용해 용광로)으로 만들어진다
-    if (rec.output_kind == OUT_ITEM) { send_craft_result(p, r, CRAFT_BAD_RECIPE, -1); return; }
-
     std::lock_guard<std::mutex> pl(g_player_lock);
     std::lock_guard<std::mutex> ol(g_object_lock);
 
@@ -436,6 +432,7 @@ void handle_craft(SESSION* p, const cs_packet_craft* pkt)
     if (!inputs_match(printer, rec)) { send_craft_result(p, r, CRAFT_NO_MATERIAL, -1); return; }
 
     // 진행 시작. 전력이 없으면 멈춘 상태로 시작해서, 전력이 들어오면 power_tick이 RUNNING으로 바꾼다
+    printer.m_proc_owner = p->m_id;
     printer.m_proc_state = (printer.m_power_ratio > 0.f) ? PROC_RUNNING : PROC_PAUSED;
     printer.m_proc_detail = r;
     printer.m_proc_done = 0.f;
@@ -445,28 +442,38 @@ void handle_craft(SESSION* p, const cs_packet_craft* pkt)
     send_craft_result(p, r, CRAFT_OK, printer.m_id);
 }
 
-// 프린터 제작 완료: 결과 시설을 만들고 (근처에 맞는 빈 슬롯이 있으면 자동 장착) 프린터를 비운다
+// 프린터 제작 완료: 결과를 만들고 프린터를 비운다
+//   시설: 프린터 왼쪽에 놓고, 근처에 맞는 빈 슬롯이 있으면 자동 장착
+//   아이템: 시작한 사람 가방으로 (꽉 차면 그 사람 발밑, 접속을 끊었으면 프린터 옆 땅)
 // g_player_lock -> g_object_lock을 잡은 상태에서 부를 것
 static void finish_print(int printer_id)
 {
     const OBJECT printer = g_objects[printer_id];       // 복사해 둠 (place_object가 g_objects에 추가하면 참조가 무효가 될 수 있음)
     const Recipe& rec = RECIPES[printer.m_proc_detail];
-
-    // 프린터 왼쪽 CRAFT_SPAWN_DIST_CM, 프린터와 같은 방향을 보게
     const V3 left = cross(printer.m_x, printer.m_z);    // 언리얼 기준 Z x X = 오른쪽 -> 순서를 바꾸면 왼쪽
-    int new_id = place_object(rec.output, printer.m_pos + left * CRAFT_SPAWN_DIST_CM, printer.m_x);
-    if (new_id < 0) new_id = place_object(rec.output, printer.m_pos, printer.m_x);    // 옆에 땅이 없으면 프린터 자리에
-    if (new_id < 0) return;                             // 그래도 실패하면 다음 틱에 다시 시도
 
-    OBJECT& made = g_objects[new_id];
-    const unsigned char tier = OBJECT_SPECS[made.m_type].tier;
-    int parent_id;
-    unsigned char slot;
-    if (tier > 0 && find_free_slot(tier, printer.m_pos, AUTO_ATTACH_RANGE_CM, parent_id, slot))
-        mount_to(made, g_objects[parent_id], slot);
+    if (rec.output_kind == OUT_ITEM)
+    {
+        auto owner = g_players.find(printer.m_proc_owner);
+        if (owner != g_players.end()) add_item(&owner->second, rec.output);
+        else drop_at(printer.m_pos + left * CRAFT_SPAWN_DIST_CM, { rec.output, 0 }, -1);
+    }
+    else
+    {
+        int new_id = place_object(rec.output, printer.m_pos + left * CRAFT_SPAWN_DIST_CM, printer.m_x);
+        if (new_id < 0) new_id = place_object(rec.output, printer.m_pos, printer.m_x);    // 옆에 땅이 없으면 프린터 자리에
+        if (new_id < 0) return;                         // 그래도 실패하면 다음 틱에 다시 시도
 
-    const sc_packet_object_add oa = make_object_add(made);
-    for (auto& [pid, s] : g_players) send_packet(&s, &oa, sizeof(oa));
+        OBJECT& made = g_objects[new_id];
+        const unsigned char tier = OBJECT_SPECS[made.m_type].tier;
+        int parent_id;
+        unsigned char slot;
+        if (tier > 0 && find_free_slot(tier, printer.m_pos, AUTO_ATTACH_RANGE_CM, parent_id, slot))
+            mount_to(made, g_objects[parent_id], slot);
+
+        const sc_packet_object_add oa = make_object_add(made);
+        for (auto& [pid, s] : g_players) send_packet(&s, &oa, sizeof(oa));
+    }
 
     OBJECT& pr = g_objects[printer_id];
     for (int i = 0; i < PRINTER_INPUT_SLOTS; ++i)
