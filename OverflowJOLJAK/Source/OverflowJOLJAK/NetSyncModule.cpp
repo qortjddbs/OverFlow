@@ -46,7 +46,7 @@ void UNetSyncComponent::AttachToSlot(APlacedObject* Module, int32 ParentId, int3
 
     // 부모에 붙여 두면 부모가 움직일 때 같이 움직인다 (서버도 장착된 모듈의 move를 따로 보내지 않음)
     Module->AttachToActor(Parent, FAttachmentTransformRules::KeepWorldTransform);
-    Module->SetActorRelativeLocation(Parent->GetSlotLocalOffset(Slot));
+    Module->SetActorRelativeLocation(Parent->GetModuleSlotLocalOffset(Slot, Module->GetTier()));
     Module->SetActorRelativeRotation(FRotator::ZeroRotator);
 
     Module->OnAttachChanged(true);
@@ -61,12 +61,17 @@ void UNetSyncComponent::DetachFromSlot(APlacedObject* Module)
     Module->OnAttachChanged(false);
 }
 
-bool UNetSyncComponent::IsSlotTaken(int32 ParentId, int32 Slot, int32 IgnoreId) const
+bool UNetSyncComponent::IsSlotTaken(int32 ParentId, int32 Slot, int32 ModuleTier, int32 IgnoreId) const
 {
+    // 공용 규칙: 소형 1칸, 중형 2칸(이어진 칸), 대형 1칸
+    const int32 First = Slot, Last = Slot + module_slot_count(static_cast<unsigned char>(ModuleTier)) - 1;
     for (const auto& Pair : PlacedObjects)
     {
         const APlacedObject* O = Pair.Value;
-        if (IsValid(O) && O->ObjectId != IgnoreId && O->ParentId == ParentId && O->SlotIndex == Slot) return true;
+        if (!IsValid(O) || O->ObjectId == IgnoreId || O->ParentId != ParentId || O->SlotIndex < 0) continue;
+        const int32 OFirst = O->SlotIndex;
+        const int32 OLast = O->SlotIndex + module_slot_count(static_cast<unsigned char>(O->GetTier())) - 1;
+        if (OFirst <= Last && First <= OLast) return true;
     }
     return false;
 }
@@ -278,6 +283,9 @@ void UNetSyncComponent::HandleProcessState(const sc_packet_process_state& Pkt)
     Obj->ProcessReceivedTime = Now;
     Obj->OnProcessChanged(Pkt.m_state);
     OnProcessChanged.Broadcast(Pkt.m_id, Pkt.m_state);
+
+    // 레시피 창([제작] 버튼)은 OnItemChanged에 묶여 있으므로 진행 상태가 바뀔 때도 다시 그리게 한다
+    OnItemChanged.Broadcast(ITEM_RESIN, 0, GetItemCount(ITEM_RESIN));
 }
 
 float UNetSyncComponent::GetBackpackProgress() const
@@ -319,7 +327,12 @@ void UNetSyncComponent::HandleSlot(const sc_packet_slot& Pkt)
     if (Pkt.m_kind == CONT_INVENTORY)
     {
         if (Slot < 0 || Slot >= INVENTORY_SLOTS) return;
+        const int32 OldItem = InventorySlots[Slot].ItemId;
         InventorySlots[Slot] = Info;
+
+        // 기존 UI(OnItemChanged에 묶인 가방·레시피 창)도 갱신되도록 바뀐 아이템의 개수를 알린다
+        if (OldItem >= 0 && OldItem != Info.ItemId) OnItemChanged.Broadcast(OldItem, -1, GetItemCount(OldItem));
+        if (Info.ItemId >= 0) OnItemChanged.Broadcast(Info.ItemId, OldItem == Info.ItemId ? 0 : 1, GetItemCount(Info.ItemId));
     }
     else if (Pkt.m_kind == CONT_OBJECT_IN || Pkt.m_kind == CONT_OBJECT_OUT)
     {
@@ -328,8 +341,13 @@ void UNetSyncComponent::HandleSlot(const sc_packet_slot& Pkt)
 
         TArray<FItemSlotInfo>& Arr = (Pkt.m_kind == CONT_OBJECT_IN) ? Obj->InSlots : Obj->OutSlots;
         if (Arr.Num() <= Slot) Arr.SetNum(Slot + 1);
+        const int32 OldItem = Arr[Slot].ItemId;
         Arr[Slot] = Info;
         Obj->OnSlotsChanged();
+
+        // 레시피 창의 [제작] 버튼 상태 갱신용 (가방 개수는 그대로 알린다)
+        const int32 Changed = (Info.ItemId >= 0) ? Info.ItemId : OldItem;
+        if (Changed >= 0) OnItemChanged.Broadcast(Changed, 0, GetItemCount(Changed));
     }
     else return;
 
@@ -348,6 +366,114 @@ void UNetSyncComponent::RequestItemMove(int32 SrcKind, int32 SrcId, int32 SrcSlo
     P.m_dst_id = DstId;
     P.m_dst_slot = static_cast<unsigned char>(DstSlot);
     SendPacket(P);
+}
+
+FItemSlotInfo UNetSyncComponent::GetInventorySlot(int32 Index) const
+{
+    return InventorySlots.IsValidIndex(Index) ? InventorySlots[Index] : FItemSlotInfo();
+}
+
+void UNetSyncComponent::RequestSwapSlots(int32 FromSlot, int32 ToSlot)
+{
+    if (FromSlot == ToSlot) return;
+    RequestItemMove(CONT_INVENTORY, MyId, FromSlot, CONT_INVENTORY, MyId, ToSlot);
+}
+
+void UNetSyncComponent::RequestDropSlot(int32 BagSlot)
+{
+    RequestItemMove(CONT_INVENTORY, MyId, BagSlot, CONT_GROUND, 0, 0);
+}
+
+// 이 시설 넣는 칸에 들어갈 수 있는 첫 가방 칸 (없으면 -1). 서버 in_slot_accepts와 같은 규칙
+int32 UNetSyncComponent::FindFacilityInputInBag(const APlacedObject* Obj) const
+{
+    if (!Obj) return -1;
+    for (int32 i = 0; i < InventorySlots.Num(); ++i)
+    {
+        const int32 Item = InventorySlots[i].ItemId;
+        if (Item < 0) continue;
+
+        bool bOk = false;
+        if (Obj->ObjectType == OBJ_SMALL_GENERATOR)
+        {
+            for (const FuelDef& F : FUELS) if (F.item == Item) bOk = true;
+        }
+        else if (Obj->ObjectType == OBJ_SMELTING_FURNACE)
+        {
+            for (const SmeltRecipe& R : SMELT_RECIPES) if (R.input == Item) bOk = true;
+        }
+        if (bOk) return i;
+    }
+    return -1;
+}
+
+bool UNetSyncComponent::CanInsertToFacility(int32 ObjectId) const
+{
+    const APlacedObject* Obj = FindObjectById(ObjectId);
+    if (!Obj || Obj->ProcessState != PROC_IDLE || Obj->GetNumInSlots() == 0) return false;
+    if (Obj->InSlots.IsValidIndex(0) && Obj->InSlots[0].ItemId >= 0) return false;
+    return FindFacilityInputInBag(Obj) >= 0;
+}
+
+bool UNetSyncComponent::RequestInsertToFacility(int32 ObjectId)
+{
+    const APlacedObject* Obj = FindObjectById(ObjectId);
+    const int32 BagSlot = FindFacilityInputInBag(Obj);
+    if (BagSlot < 0) return false;
+    RequestItemMove(CONT_INVENTORY, MyId, BagSlot, CONT_OBJECT_IN, ObjectId, 0);
+    return true;
+}
+
+void UNetSyncComponent::RequestTakeOutput(int32 ObjectId)
+{
+    // 가방 칸은 서버가 앞에서부터 빈 칸을 골라 준다
+    RequestItemMove(CONT_OBJECT_OUT, ObjectId, 0, CONT_INVENTORY, MyId, 255);
+}
+
+// 프린터 넣는 칸을 레시피와 똑같이 만든다
+// 1) 레시피에 없는(또는 넘치는) 아이템은 가방으로 빼고  2) 모자란 재료는 가방에서 넣는다
+// 서버 결과를 기다리지 않고 예상 상태(복사본)로 칸 번호를 정한다
+void UNetSyncComponent::FillPrinterForRecipe(APlacedObject* Printer, int32 RecipeId)
+{
+    const Recipe& R = RECIPES[RecipeId];
+    TArray<FItemSlotInfo> Bag = InventorySlots;
+    TArray<FItemSlotInfo> In = Printer->InSlots;
+    In.SetNum(FMath::Max(In.Num(), Printer->GetNumInSlots()));
+
+    TMap<int32, int32> Need;
+    for (int32 i = 0; i < R.num_inputs; ++i) Need.FindOrAdd(R.inputs[i].item) += R.inputs[i].count;
+
+    auto FindEmpty = [](const TArray<FItemSlotInfo>& Arr) { return Arr.IndexOfByPredicate([](const FItemSlotInfo& S) { return S.ItemId < 0; }); };
+
+    // 1) 넣는 칸 정리
+    for (int32 k = 0; k < In.Num(); ++k)
+    {
+        const int32 Item = In[k].ItemId;
+        if (Item < 0) continue;
+        int32* N = Need.Find(Item);
+        if (N && *N > 0) { --(*N); continue; }        // 필요한 재료 -> 그대로 둔다
+
+        const int32 Free = FindEmpty(Bag);
+        if (Free < 0) return;                         // 가방이 꽉 참 -> 서버가 CRAFT_NO_MATERIAL로 알려 줌
+        RequestItemMove(CONT_OBJECT_IN, Printer->ObjectId, k, CONT_INVENTORY, MyId, Free);
+        Bag[Free] = In[k];
+        In[k] = FItemSlotInfo();
+    }
+
+    // 2) 모자란 재료 넣기
+    for (auto& Pair : Need)
+    {
+        for (int32 b = 0; b < Bag.Num() && Pair.Value > 0; ++b)
+        {
+            if (Bag[b].ItemId != Pair.Key) continue;
+            const int32 Free = FindEmpty(In);
+            if (Free < 0) return;
+            RequestItemMove(CONT_INVENTORY, MyId, b, CONT_OBJECT_IN, Printer->ObjectId, Free);
+            In[Free] = Bag[b];
+            Bag[b] = FItemSlotInfo();
+            --Pair.Value;
+        }
+    }
 }
 
 void UNetSyncComponent::HandleMoveResult(const sc_packet_move_result& Pkt)
@@ -465,6 +591,27 @@ FVector UNetSyncComponent::ClampFromPlayer(const FVector& Point, float Range) co
     return (D.SizeSquared() > Range * Range) ? Me + D.GetSafeNormal() * Range : Point;
 }
 
+// 플랫폼을 맞혔는데 맞은 지점 가까이에 꽂힌 모듈이 있으면 그 모듈 (플랫폼 충돌이 모듈을 덮는 경우)
+APlacedObject* UNetSyncComponent::PreferAttachedModule(APlacedObject* Hit, const FVector& ImpactPoint) const
+{
+    if (!Hit) return nullptr;
+    APlacedObject* Best = Hit;
+    float BestDist = ChildPickRadius;
+
+    // 플랫폼 기준 맞은 높이: 칸(상판) 높이보다 아래(옆면·다리)를 맞혔으면 플랫폼 자체를 고른다
+    const FVector LocalImpact = Hit->GetActorTransform().InverseTransformPositionNoScale(ImpactPoint);
+    for (const auto& Pair : PlacedObjects)
+    {
+        APlacedObject* O = Pair.Value;
+        if (!IsValid(O) || O->ParentId != Hit->ObjectId) continue;
+        const float SlotZ = Hit->GetModuleSlotLocalOffset(O->SlotIndex, O->GetTier()).Z;
+        if (LocalImpact.Z < SlotZ - 10.f) continue;
+        const float D = FVector::Dist(O->GetActorLocation(), ImpactPoint);
+        if (D < BestDist) { BestDist = D; Best = O; }
+    }
+    return Best;
+}
+
 // 조준선에서 PortPickRadius 안의 가장 가까운 포트
 bool UNetSyncComponent::FindAimedPort(int32& OutObj, int32& OutPort, int32 ExcludeObj, bool bRequireFree) const
 {
@@ -521,7 +668,7 @@ bool UNetSyncComponent::IsAimingAtGrabbable() const
 
     FHitResult Hit;
     if (!AimTrace(OBJECT_MOVE_RANGE_CM, Hit, nullptr)) return false;
-    const APlacedObject* Target = Cast<APlacedObject>(Hit.GetActor());
+    const APlacedObject* Target = PreferAttachedModule(Cast<APlacedObject>(Hit.GetActor()), Hit.ImpactPoint);
     return Target && !Target->IsFixed()
         && FVector::Dist(GetOwner()->GetActorLocation(), Target->GetActorLocation()) <= OBJECT_MOVE_RANGE_CM;
 }
@@ -620,7 +767,7 @@ void UNetSyncComponent::ToggleGrab()
     // 2) 시설을 보고 있으면 시설 잡기
     FHitResult Hit;
     if (!AimTrace(OBJECT_MOVE_RANGE_CM, Hit, nullptr)) { UE_LOG(LogTemp, Warning, TEXT("[Module] 조준선에 맞은 것 없음")); return; }
-    APlacedObject* Target = Cast<APlacedObject>(Hit.GetActor());
+    APlacedObject* Target = PreferAttachedModule(Cast<APlacedObject>(Hit.GetActor()), Hit.ImpactPoint);
     if (!Target)
     {
         UE_LOG(LogTemp, Warning, TEXT("[Module] 시설이 아님: %s (컴포넌트 %s)"),
@@ -672,8 +819,9 @@ void UNetSyncComponent::UpdateObjectDrag()
 
     // 조준점 (땅에 맞은 지점, 안 맞으면 최대 거리) -> 캐릭터에서 15m 이내로
     FHitResult Hit;
-    FVector Point = AimTrace(OBJECT_MOVE_RANGE_CM, Hit, Obj) ? Hit.ImpactPoint
-                                                            : Eye + Dir * (OBJECT_MOVE_RANGE_CM + FVector::Dist(Eye, GetOwner()->GetActorLocation()));
+    const bool bHit = AimTrace(OBJECT_MOVE_RANGE_CM, Hit, Obj);
+    FVector Point = bHit ? Hit.ImpactPoint
+                         : Eye + Dir * (OBJECT_MOVE_RANGE_CM + FVector::Dist(Eye, GetOwner()->GetActorLocation()));
     Point = ClampFromPlayer(Point, OBJECT_MOVE_RANGE_CM);
 
     const FVector Up = (Point - PlanetCenter).GetSafeNormal();
@@ -683,23 +831,29 @@ void UNetSyncComponent::UpdateObjectDrag()
     FVector Fwd = FVector::VectorPlaneProject(-Dir, Up).GetSafeNormal();
     if (Fwd.IsNearlyZero()) Fwd = Obj->GetActorForwardVector();
 
-    // 장착할 수 있는 모듈이면 가까운 빈 슬롯에 붙여서 보여 준다
+    // 장착할 수 있는 모듈이면 빈 칸에 붙여서 보여 준다
+    //  1) 조준선이 플랫폼(또는 거기 꽂힌 모듈)에 맞으면 -> 그 플랫폼의 맞는 빈 칸 중 조준점에서 가장 가까운 칸 (거리 제한 없음)
+    //  2) 아니면 -> 땅 위 거리(높이 무시)로 SnapRange 안의 가장 가까운 칸
     SnapParent = -1;
     APlacedObject* SnapTo = nullptr;
     const int32 Tier = Obj->GetTier();
     if (Tier > 0)
     {
-        float Best = ATTACH_RANGE_CM;
+        APlacedObject* Aimed = bHit ? Cast<APlacedObject>(Hit.GetActor()) : nullptr;
+        if (Aimed && Aimed->ParentId >= 0) Aimed = FindObjectById(Aimed->ParentId);
+        if (Aimed && Aimed->GetNumSlots() == 0) Aimed = nullptr;
+
+        float Best = Aimed ? FLT_MAX : SnapRange;
         for (const auto& Pair : PlacedObjects)
         {
             APlacedObject* P = Pair.Value;
             if (!IsValid(P) || P == Obj || P->HolderId != NO_HOLDER) continue;
+            if (Aimed && P != Aimed) continue;
             for (int32 s = 0; s < P->GetNumSlots(); ++s)
             {
-                if (P->GetSlotTier(s) != Tier || IsSlotTaken(P->ObjectId, s, Obj->ObjectId)) continue;
-                // 사양표에 위치를 아직 안 채운 슬롯(0,0,0)은 시설 바닥 중앙이라 겹쳐 보인다 -> 붙이지 않음
-                if (P->GetSlotLocalOffset(s).IsNearlyZero()) continue;
-                const float D = FVector::Dist(P->GetSlotWorldLocation(s), Point);
+                if (!P->CanModuleFitAt(s, Tier) || IsSlotTaken(P->ObjectId, s, Tier, Obj->ObjectId)) continue;
+                const FVector Delta = P->GetModuleSlotWorldLocation(s, Tier) - Point;
+                const float D = FVector::VectorPlaneProject(Delta, Up).Size();      // 높이 차이는 무시
                 if (D <= Best)
                 {
                     Best = D;
@@ -713,7 +867,7 @@ void UNetSyncComponent::UpdateObjectDrag()
 
     if (SnapTo)
     {
-        DragPos = SnapTo->GetSlotWorldLocation(SnapSlot);
+        DragPos = SnapTo->GetModuleSlotWorldLocation(SnapSlot, Tier);
         DragForward = SnapTo->GetActorForwardVector();
         Obj->SetActorLocationAndRotation(DragPos, SnapTo->GetActorQuat());
     }

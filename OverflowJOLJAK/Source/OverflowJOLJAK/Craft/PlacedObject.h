@@ -82,6 +82,11 @@ public:
 
     UFUNCTION(BlueprintPure, Category = "Object") FVector GetSlotLocalOffset(int32 Slot) const;
     UFUNCTION(BlueprintPure, Category = "Object") FVector GetSlotWorldLocation(int32 Slot) const;
+
+    // 모듈(ModuleTier)이 Slot번 칸부터 들어갈 수 있는 칸 모양인지 / 놓일 위치 (중형 모듈은 2칸 가운데)
+    UFUNCTION(BlueprintPure, Category = "Object") bool    CanModuleFitAt(int32 Slot, int32 ModuleTier) const;
+    UFUNCTION(BlueprintPure, Category = "Object") FVector GetModuleSlotLocalOffset(int32 Slot, int32 ModuleTier) const;
+    UFUNCTION(BlueprintPure, Category = "Object") FVector GetModuleSlotWorldLocation(int32 Slot, int32 ModuleTier) const;
     UFUNCTION(BlueprintPure, Category = "Object") FVector GetPortLocalOffset(int32 Port) const;
     UFUNCTION(BlueprintPure, Category = "Object") FVector GetPortWorldLocation(int32 Port) const;
 
@@ -105,9 +110,9 @@ public:
     UFUNCTION(BlueprintImplementableEvent, Category = "Cable")
     void OnCableDisconnected(int32 Port);
 
-    // 누군가 이 포트의 전선을 잡음 (HolderId = -1 이면 놓음 -> 전선을 구멍으로 되감기)
+    // 누군가 이 포트의 전선을 잡음 (CableHolderId = -1 이면 놓음 -> 전선을 구멍으로 되감기)
     UFUNCTION(BlueprintImplementableEvent, Category = "Cable")
-    void OnCableHeld(int32 Port, int32 HolderId);
+    void OnCableHeld(int32 Port, int32 CableHolderId);
 
     // 끄는 중인 전선 끝의 월드 위치 (나와 다른 사람 모두, 끄는 동안 계속 옴)
     UFUNCTION(BlueprintImplementableEvent, Category = "Cable")
@@ -115,6 +120,12 @@ public:
 
     // 진행 속도 (U/s). 발전기는 전력 비율과 무관
     float GetProcessRate() const;
+
+    // 사양표의 넣는 칸·완성 칸 수만큼 빈 칸을 만든다
+    void InitSlotsFromSpec();
+
+    UFUNCTION(BlueprintPure, Category = "Slots") int32 GetNumInSlots() const;
+    UFUNCTION(BlueprintPure, Category = "Slots") int32 GetNumOutSlots() const;
 
     // 에디터·플레이 확인용: 슬롯(초록)·포트(노랑) 위치를 그린다. 사양표 위치를 맞출 때 켠다
     UPROPERTY(EditAnywhere, Category = "Object|Debug")

@@ -59,7 +59,8 @@ constexpr float BACKPACK_CRAFT_ENERGY = 2.5f;   // 가방 제작 1회 에너지 
 
 // ================================================================ 시설 사양 표 (인덱스 = OBJECT_TYPE)
 // 위치는 시설 로컬 좌표(cm). 기준점 = 바닥 중앙, X = 앞, Y = 오른쪽, Z = 위 (언리얼 기준)
-// [클라 담당 확인] 아래 표의 위치 값은 0으로 비워 둠. 메시의 소켓 위치를 재서 채워 주세요
+// [클라 담당 확인] 슬롯 위치는 12/02 임시값(메시 측정 전). 포트 위치는 0 = 아직 안 채움
+//                 소형 플랫폼 1칸 / 중형 플랫폼 A 2칸 / 거주지 2칸 (칸은 전부 T1 크기) [12/02 클라]
 //                 메시를 고치면 이 표도 같이 고칠 것
 struct SlotDef
 {
@@ -95,12 +96,47 @@ constexpr ObjectSpec OBJECT_SPECS[] =
     /* SMALL_PRINTER     */ { 0.f, 1.0f, 6.67f, 1, 0, PRINTER_INPUT_SLOTS, 0, 1, 0, {},                 2, { {0,0,0}, {0,0,0} } },
     /* SMALL_GENERATOR   */ { 2.f, 0.f,  0.f,   1, 0, 1,                   0, 1, 0, {},                 2, { {0,0,0}, {0,0,0} } },
     /* MEDIUM_PRINTER    */ { 0.f, 2.0f, 20.f,  2, 0, PRINTER_INPUT_SLOTS, 0, 0, 0, {},                 0, {} },
-    /* HABITAT           */ { 2.f, 0.f,  0.f,   0, 1, 0,                   0, 0, 2, { {1, 0,0,0}, {1, 0,0,0} }, 4, { {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0} } },
-    /* MEDIUM_PLATFORM_A */ { 0.f, 0.f,  0.f,   0, 0, 0,                   0, 0, 1, { {2, 0,0,0} },     4, { {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0} } },
-    /* LARGE_PLATFORM_A  */ { 0.f, 0.f,  0.f,   0, 0, 0,                   0, 0, 1, { {3, 0,0,0} },     4, { {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0} } },
+    /* HABITAT           */ { 2.f, 0.f,  0.f,   0, 1, 0,                   0, 0, 2, { {1, 0,-120,100}, {1, 0,120,100} }, 4, { {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0} } },
+    /* MEDIUM_PLATFORM_A */ { 0.f, 0.f,  0.f,   0, 0, 0,                   0, 0, 2, { {1, 0,-60,40}, {1, 0,60,40} }, 4, { {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0} } },
+    /* LARGE_PLATFORM_A  */ { 0.f, 0.f,  0.f,   0, 0, 0,                   0, 0, 1, { {3, 0,0,40} },    4, { {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0} } },
     /* SMELTING_FURNACE  */ { 0.f, 5.0f, 0.f,   3, 0, 1,                   1, 0, 0, {},                 0, {} },
+    /* SMALL_PLATFORM    */ { 0.f, 0.f,  0.f,   0, 0, 0,                   0, 0, 1, { {1, 0,0,40} },    2, { {0,0,0}, {0,0,0} } },
 };
 static_assert(sizeof(OBJECT_SPECS) / sizeof(OBJECT_SPECS[0]) == OBJ_COUNT, "OBJECT_SPECS 개수 확인");
+
+// ================================================================ 장착 규칙 (서버·클라 공용) [12/02]
+// 플랫폼 칸은 소형(T1) 크기 칸들로 이루어진다 (대형 플랫폼만 T3 전용 칸)
+//   소형 모듈(T1): T1 칸 1개
+//   중형 모듈(T2): 이어진 T1 칸 2개 (중형 플랫폼 A의 0번부터 -> 두 칸 다 씀)
+//   대형 모듈(T3): T3 칸 1개
+// 장착 정보의 슬롯 번호 = 차지하는 첫 칸. 위치 = 차지하는 칸들의 가운데
+constexpr int module_slot_count(unsigned char tier) { return tier == 2 ? 2 : 1; }
+constexpr unsigned char module_slot_tier(unsigned char tier) { return tier == 3 ? 3 : 1; }
+
+// slot번 칸부터 이 모듈이 들어갈 칸 모양인지 (비어 있는지는 따로 검사)
+constexpr bool slots_fit(const ObjectSpec& ps, int slot, unsigned char tier)
+{
+    if (tier == 0) return false;
+    const int n = module_slot_count(tier);
+    if (slot < 0 || slot + n > ps.num_slots) return false;
+    for (int i = 0; i < n; ++i)
+        if (ps.slots[slot + i].tier != module_slot_tier(tier)) return false;
+    return true;
+}
+
+// 모듈이 놓이는 로컬 위치 (차지하는 칸들의 평균)
+inline void module_slot_local(const ObjectSpec& ps, int slot, unsigned char tier, float& x, float& y, float& z)
+{
+    const int n = module_slot_count(tier);
+    x = y = z = 0.f;
+    for (int i = 0; i < n && slot + i < ps.num_slots; ++i)
+    {
+        x += ps.slots[slot + i].x;
+        y += ps.slots[slot + i].y;
+        z += ps.slots[slot + i].z;
+    }
+    x /= n; y /= n; z /= n;
+}
 
 // ================================================================ 제련 표 (용해 용광로)
 // 넣는 칸 1개 -> 완성 칸 1개. 완성 칸이 비어 있어야 진행 (차 있으면 PROC_BLOCKED)

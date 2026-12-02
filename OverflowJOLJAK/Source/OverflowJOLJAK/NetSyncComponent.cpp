@@ -32,6 +32,7 @@
 
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/Texture2D.h"
 
 UNetSyncComponent::UNetSyncComponent()
 {
@@ -1032,9 +1033,13 @@ void UNetSyncComponent::HandleItemChange(const sc_packet_item_change& Pkt)
     OnItemChanged.Broadcast(Pkt.m_item, Pkt.m_delta, Pkt.m_total);
 }
 
+// 가방 24칸 중 그 아이템이 든 칸 수 (칸마다 1개)
 int32 UNetSyncComponent::GetItemCount(int32 ItemId) const
 {
-    return Inventory.IsValidIndex(ItemId) ? Inventory[ItemId] : 0;
+    int32 N = 0;
+    for (const FItemSlotInfo& S : InventorySlots)
+        if (S.ItemId == ItemId) ++N;
+    return N;
 }
 
 int32 UNetSyncComponent::GetItemCountByRow(const FDataTableRowHandle& Row) const
@@ -1054,9 +1059,17 @@ bool UNetSyncComponent::FindItemRow(int32 ItemId, FItemRow& OutRow) const
     return false;
 }
 
+// 가방의 소형 용기들에 든 흙 비율 (용기가 없으면 0)
 float UNetSyncComponent::GetSoilRatio() const
 {
-    return (float)GetItemCount(ITEM_SOIL) / SOIL_CAPACITY;
+    int32 Soil = 0, Cap = 0;
+    for (const FItemSlotInfo& S : InventorySlots)
+    {
+        if (S.ItemId != ITEM_SMALL_CANISTER) continue;
+        Soil += S.Value;
+        Cap += SOIL_CAPACITY;
+    }
+    return Cap > 0 ? (float)Soil / Cap : 0.f;
 }
 
 void UNetSyncComponent::ValidateItemTable() const
@@ -1221,6 +1234,7 @@ void UNetSyncComponent::HandleObjectAdd(const sc_packet_object_add& Pkt)
     Obj->ObjectId = Pkt.m_id;
     Obj->ObjectType = Pkt.m_obj_type;
     Obj->HolderId = Pkt.m_holder;
+    Obj->InitSlotsFromSpec();
     PlacedObjects.Add(Pkt.m_id, Obj);
 
     // 장착된 모듈이면 부모 슬롯에 붙인다 (서버는 부모를 먼저 보낸다)
@@ -1297,7 +1311,6 @@ TArray<FRecipeInfo> UNetSyncComponent::GetRecipesForStation(int32 StationType) c
     {
         const Recipe& R = RECIPES[i];
         if (R.station != StationType) continue;
-        if (R.output_kind == OUT_ITEM) continue;     // 아이템 결과 레시피(소형 용기)는 서버가 24칸 작업 전까지 막아 둠
 
         FRecipeInfo Info;
         Info.RecipeId = R.id;
@@ -1316,6 +1329,50 @@ TArray<FRecipeInfo> UNetSyncComponent::GetRecipesForStation(int32 StationType) c
     return Out;
 }
 
+bool UNetSyncComponent::CanCraftAt(int32 PrinterId, int32 RecipeId) const
+{
+    if (RecipeId < 0 || RecipeId >= RECIPE_COUNT) return false;
+    if (PrinterId == BACKPACK_STATION_ID) return CanCraft(RecipeId);
+
+    const APlacedObject* Printer = FindObjectById(PrinterId);
+    if (!CanUseFacility(Printer) || Printer->ProcessState != PROC_IDLE) return false;
+
+    const Recipe& R = RECIPES[RecipeId];
+    if (R.station != Printer->ObjectType) return false;
+    for (int32 i = 0; i < R.num_inputs; ++i)
+    {
+        int32 Have = GetItemCount(R.inputs[i].item);
+        for (const FItemSlotInfo& S : Printer->InSlots)
+            if (S.ItemId == R.inputs[i].item) ++Have;
+        if (Have < R.inputs[i].count) return false;
+    }
+    return true;
+}
+
+bool UNetSyncComponent::CanUseFacility(const APlacedObject* Obj) const
+{
+    if (!IsValid(Obj) || Obj->HolderId != NO_HOLDER) return false;
+    return Obj->GetTier() == 0 || Obj->IsAttached();
+}
+
+bool UNetSyncComponent::GetRecipeOutputInfo(const FRecipeInfo& Info, FText& OutName, UTexture2D*& OutIcon) const
+{
+    OutIcon = nullptr;
+    if (Info.OutputKind == OUT_ITEM)
+    {
+        FItemRow Row;
+        if (!FindItemRow(Info.OutputType, Row)) return false;
+        OutName = Row.DisplayName;
+        OutIcon = Row.Icon;
+        return true;
+    }
+    FObjectRow Row;
+    if (!FindObjectRow(Info.OutputType, Row)) return false;
+    OutName = Row.DisplayName;
+    OutIcon = Row.Icon;
+    return true;
+}
+
 bool UNetSyncComponent::CanCraft(int32 RecipeId) const
 {
     if (RecipeId < 0 || RecipeId >= RECIPE_COUNT) return false;
@@ -1328,6 +1385,23 @@ bool UNetSyncComponent::CanCraft(int32 RecipeId) const
 
 void UNetSyncComponent::RequestCraft(int32 PrinterId, int32 RecipeId)
 {
+    if (RecipeId < 0 || RecipeId >= RECIPE_COUNT) return;
+
+    // 프린터는 넣는 칸의 재료가 레시피와 정확히 같아야 시작된다 -> 먼저 칸을 맞춰 둔다
+    // 같은 소켓으로 순서대로 가므로 서버는 옮기기를 다 처리한 뒤 제작 요청을 받는다
+    if (PrinterId != BACKPACK_STATION_ID)
+    {
+        APlacedObject* Printer = FindObjectById(PrinterId);
+        if (!CanUseFacility(Printer))
+        {
+            UE_LOG(LogTemp, Warning, TEXT("[Craft] 프린터가 플랫폼에 꽂혀 있지 않아 제작할 수 없음"));
+            OnCraftResult.Broadcast(RecipeId, CRAFT_NOT_ACTIVE, -1);
+            return;
+        }
+        if (Printer->ProcessState == PROC_IDLE)
+            FillPrinterForRecipe(Printer, RecipeId);
+    }
+
     cs_packet_craft P{};
     P.m_size = sizeof(P);
     P.m_type = PKT_C2S_CRAFT;
@@ -1386,11 +1460,14 @@ APlacedObject* UNetSyncComponent::TraceObject() const
     FCollisionQueryParams Q(SCENE_QUERY_STAT(TraceObject), false, Pawn);
     if (!GetWorld()->LineTraceSingleByChannel(Hit, Eye, End, ECC_Visibility, Q)) return nullptr;
 
-    APlacedObject* Obj = Cast<APlacedObject>(Hit.GetActor());
+    APlacedObject* Obj = PreferAttachedModule(Cast<APlacedObject>(Hit.GetActor()), Hit.ImpactPoint);
     if (!Obj) return nullptr;
 
     // 사거리는 캐릭터 기준 (서버도 같은 기준으로 검사)
     if (FVector::Dist(Pawn->GetActorLocation(), Obj->GetActorLocation()) > INTERACT_RANGE_CM) return nullptr;
+
+    // 플랫폼에 꽂히지 않은 모듈은 F로 열지 않는다
+    if (!CanUseFacility(Obj)) return nullptr;
     return Obj;
 }
 
@@ -1405,7 +1482,7 @@ FText UNetSyncComponent::GetCraftResultText(int32 Result) const
     case CRAFT_TOO_FAR:       return FText::FromString(TEXT("시설에서 너무 멂"));
     case CRAFT_NO_MATERIAL:   return FText::FromString(TEXT("재료 부족"));
     case CRAFT_NO_SPACE:      return FText::FromString(TEXT("놓을 공간이 없음"));
-    case CRAFT_NOT_ACTIVE:    return FText::FromString(TEXT("시설을 옮기는 중이라 사용할 수 없음"));
+    case CRAFT_NOT_ACTIVE:    return FText::FromString(TEXT("플랫폼에 꽂혀 있지 않거나 옮기는 중이라 사용할 수 없음"));
     case CRAFT_BUSY:          return FText::FromString(TEXT("이미 제작 중"));
     case CRAFT_NOT_RUNNING:   return FText::FromString(TEXT("제작 중이 아님"));
     default:                  return FText::FromString(TEXT("제작 실패"));

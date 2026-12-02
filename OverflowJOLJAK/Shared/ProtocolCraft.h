@@ -11,9 +11,10 @@ enum OBJECT_TYPE : unsigned char
     OBJ_SMALL_GENERATOR = 1,   // 소형 발전기 (T1, 유기물 연료)
     OBJ_MEDIUM_PRINTER = 2,    // 중형 프린터 (T2)
     OBJ_HABITAT = 3,           // 거주지 (시작 시 땅에 고정. 옮길 수 없음, T1 슬롯 2개, 플러그 4개) [11/26 추가]
-    OBJ_MEDIUM_PLATFORM_A = 4, // 중형 플랫폼 A (T2 슬롯 1개)                          [11/26 추가]
+    OBJ_MEDIUM_PLATFORM_A = 4, // 중형 플랫폼 A (칸 2개: 소형 모듈 2개 또는 중형 모듈 1개) [11/26 추가, 12/02 변경]
     OBJ_LARGE_PLATFORM_A = 5,  // 대형 플랫폼 A (T3 슬롯 1개)                          [11/26 추가]
     OBJ_SMELTING_FURNACE = 6,  // 용해 용광로 (T3, 넣는 칸 1 + 완성 칸 1)              [11/26 추가]
+    OBJ_SMALL_PLATFORM = 7,    // 소형 플랫폼 (T1 슬롯 1개, 시작 시 배치)               [12/02 추가]
 
     OBJ_COUNT
 };

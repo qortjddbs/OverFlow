@@ -93,19 +93,27 @@ static void broadcast_move(const OBJECT& o, int skip_id = -1)
 
 // 부모(플랫폼, 거주지)의 slot번 슬롯이 월드에서 어디인지
 // g_object_lock을 잡은 상태에서 부를 것
-static V3 slot_world_pos(const OBJECT& parent, int slot)
+// tier 모듈이 slot번 칸부터 꽂혔을 때의 월드 위치 (중형 모듈은 두 칸의 가운데)
+static V3 slot_world_pos(const OBJECT& parent, int slot, unsigned char tier)
 {
-    const SlotDef& s = OBJECT_SPECS[parent.m_type].slots[slot];
+    float x, y, z;
+    module_slot_local(OBJECT_SPECS[parent.m_type], slot, tier, x, y, z);
     const V3 right = cross(parent.m_z, parent.m_x);     // 언리얼 기준 Z x X = 오른쪽
-    return parent.m_pos + parent.m_x * s.x + right * s.y + parent.m_z * s.z;
+    return parent.m_pos + parent.m_x * x + right * y + parent.m_z * z;
 }
 
+// slot번부터 tier 모듈이 차지할 칸이 전부 비었는지 (중형 모듈은 칸 2개를 차지한다)
 // g_object_lock을 잡은 상태에서 부를 것
-static bool slot_taken(int parent_id, unsigned char slot)
+static bool slots_free(int parent_id, int slot, unsigned char tier, int ignore_id = -1)
 {
+    const int first = slot, last = slot + module_slot_count(tier) - 1;
     for (const auto& [id, o] : g_objects)
-        if (o.m_parent == parent_id && o.m_slot == slot) return true;
-    return false;
+    {
+        if (id == ignore_id || o.m_parent != parent_id) continue;
+        const int ofirst = o.m_slot, olast = o.m_slot + module_slot_count(OBJECT_SPECS[o.m_type].tier) - 1;
+        if (ofirst <= last && first <= olast) return false;
+    }
+    return true;
 }
 
 // 슬롯에 꽂는다 (검사는 부르는 쪽에서). 위치와 방향은 부모를 따른다
@@ -114,7 +122,7 @@ static void mount_to(OBJECT& o, const OBJECT& parent, unsigned char slot)
 {
     o.m_parent = parent.m_id;
     o.m_slot = slot;
-    o.m_pos = slot_world_pos(parent, slot);
+    o.m_pos = slot_world_pos(parent, slot, OBJECT_SPECS[o.m_type].tier);
     o.m_x = parent.m_x;
     o.m_z = parent.m_z;
 }
@@ -142,11 +150,11 @@ static unsigned char try_mount(OBJECT& o, int parent_id, unsigned char slot, V3 
     if (ms.tier == 0)                   return MOUNT_NOT_MODULE;
     if (ps.num_slots == 0)              return MOUNT_NOT_PLATFORM;
     if (slot >= ps.num_slots)           return MOUNT_BAD_SLOT;
-    if (ps.slots[slot].tier != ms.tier) return MOUNT_WRONG_TIER;
+    if (!slots_fit(ps, slot, ms.tier))  return MOUNT_WRONG_TIER;      // 칸 크기·개수가 안 맞음
     if (parent.m_holder != NO_HOLDER)   return MOUNT_NOT_ACTIVE;
-    if (slot_taken(parent.m_id, slot))  return MOUNT_SLOT_TAKEN;
+    if (!slots_free(parent.m_id, slot, ms.tier, o.m_id)) return MOUNT_SLOT_TAKEN;
 
-    const V3 d = slot_world_pos(parent, slot) - drop_pos;
+    const V3 d = slot_world_pos(parent, slot, ms.tier) - drop_pos;
     if (dot(d, d) > ATTACH_RANGE_CM * ATTACH_RANGE_CM) return MOUNT_TOO_FAR;
 
     mount_to(o, parent, slot);
@@ -165,8 +173,8 @@ static bool find_free_slot(unsigned char tier, V3 center, float range, int& out_
         const ObjectSpec& ps = OBJECT_SPECS[parent.m_type];
         for (unsigned char s = 0; s < ps.num_slots; ++s)
         {
-            if (ps.slots[s].tier != tier || slot_taken(id, s)) continue;
-            const V3 d = slot_world_pos(parent, s) - center;
+            if (!slots_fit(ps, s, tier) || !slots_free(id, s, tier)) continue;
+            const V3 d = slot_world_pos(parent, s, tier) - center;
             if (dot(d, d) <= best)
             {
                 best = dot(d, d);
@@ -256,6 +264,8 @@ static bool port_held(int obj, unsigned char port)
 // g_player_lock -> g_object_lock을 잡은 상태에서 부를 것
 static void remove_cable_at(int i)
 {
+    printf("[cable] 끊김: 시설 %d:%d - 시설 %d:%d\n", g_cables[i].a, g_cables[i].a_port, g_cables[i].b, g_cables[i].b_port);
+    fflush(stdout);
     const sc_packet_cable cp = make_cable_packet(g_cables[i], 0);
     for (auto& [pid, s] : g_players) send_packet(&s, &cp, sizeof(cp));
     g_cables.erase(g_cables.begin() + i);
@@ -907,11 +917,24 @@ void spawn_initial_objects()
     std::lock_guard<std::mutex> lk(g_object_lock);
     const int habitat = place_object(OBJ_HABITAT, spawn + side * START_HABITAT_DIST_CM, forward);
     const int printer = place_object(OBJ_SMALL_PRINTER, printer_pos, forward);
-    place_object(OBJ_MEDIUM_PLATFORM_A, printer_pos + t2 * 300.f, forward);
+    const int platform = place_object(OBJ_SMALL_PLATFORM, printer_pos + t2 * 300.f, forward);   // 시작 소형 플랫폼 (T1 1칸)
 
     // 첫 제작부터 전력이 들어오게 거주지 0번 포트 - 프린터 0번 포트를 미리 잇는다
     if (habitat >= 0 && printer >= 0)
         g_cables.push_back({ habitat, 0, printer, 0 });
+
+    // 프린터를 플랫폼에 꽂으면 위 케이블은 끊긴다(T1 모듈 규칙) -> 거주지 1번 포트 - 플랫폼 0번 포트도 미리 잇는다 [12/02]
+    // 플랫폼에 꽂힌 모듈은 플랫폼과 같은 전력망이라 꽂자마자 전기가 들어온다 (거주지와 약 4.2m)
+    if (habitat >= 0 && platform >= 0)
+        g_cables.push_back({ habitat, 1, platform, 0 });
+
+    printf("[object] 시작 배치: 거주지 %d, 프린터 %d, 플랫폼 %d, 케이블 %d개\n", habitat, printer, platform, (int)g_cables.size());
+    for (const CABLE& c : g_cables)
+    {
+        const V3 d = port_world_pos(g_objects[c.a], c.a_port) - port_world_pos(g_objects[c.b], c.b_port);
+        printf("[cable] 시작: 시설 %d:%d - 시설 %d:%d (%.0fcm)\n", c.a, c.a_port, c.b, c.b_port, std::sqrt(dot(d, d)));
+    }
+    fflush(stdout);
 }
 
 // 유니온-파인드: x가 속한 전력망의 대표 id

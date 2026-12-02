@@ -88,6 +88,26 @@ FVector APlacedObject::GetSlotWorldLocation(int32 Slot) const
     return GetActorTransform().TransformPositionNoScale(GetSlotLocalOffset(Slot));
 }
 
+bool APlacedObject::CanModuleFitAt(int32 Slot, int32 ModuleTier) const
+{
+    const ObjectSpec* S = FindSpec(ObjectType);
+    return S && slots_fit(*S, Slot, static_cast<unsigned char>(ModuleTier));
+}
+
+FVector APlacedObject::GetModuleSlotLocalOffset(int32 Slot, int32 ModuleTier) const
+{
+    const ObjectSpec* S = FindSpec(ObjectType);
+    if (!S || Slot < 0 || Slot >= S->num_slots) return FVector::ZeroVector;
+    float X, Y, Z;
+    module_slot_local(*S, Slot, static_cast<unsigned char>(ModuleTier), X, Y, Z);
+    return FVector(X, Y, Z);
+}
+
+FVector APlacedObject::GetModuleSlotWorldLocation(int32 Slot, int32 ModuleTier) const
+{
+    return GetActorTransform().TransformPositionNoScale(GetModuleSlotLocalOffset(Slot, ModuleTier));
+}
+
 FVector APlacedObject::GetPortLocalOffset(int32 Port) const
 {
     const ObjectSpec* S = FindSpec(ObjectType);
@@ -98,6 +118,24 @@ FVector APlacedObject::GetPortLocalOffset(int32 Port) const
 FVector APlacedObject::GetPortWorldLocation(int32 Port) const
 {
     return GetActorTransform().TransformPositionNoScale(GetPortLocalOffset(Port));
+}
+
+void APlacedObject::InitSlotsFromSpec()
+{
+    InSlots.SetNum(GetNumInSlots());
+    OutSlots.SetNum(GetNumOutSlots());
+}
+
+int32 APlacedObject::GetNumInSlots() const
+{
+    const ObjectSpec* S = FindSpec(ObjectType);
+    return S ? S->in_slots : 0;
+}
+
+int32 APlacedObject::GetNumOutSlots() const
+{
+    const ObjectSpec* S = FindSpec(ObjectType);
+    return S ? S->out_slots : 0;
 }
 
 float APlacedObject::GetProcessRate() const

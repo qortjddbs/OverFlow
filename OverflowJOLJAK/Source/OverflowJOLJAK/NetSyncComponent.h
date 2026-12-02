@@ -134,12 +134,30 @@ public:
     UFUNCTION(BlueprintCallable, Category = "Craft")
     TArray<FRecipeInfo> GetRecipesForStation(int32 StationType) const;
 
-    // 재료를 다 가지고 있는지 (버튼 활성화용, 실제 판정은 서버)
+    // 가방에 재료가 다 있는지 (가방 제작용)
     UFUNCTION(BlueprintPure, Category = "Craft")
     bool CanCraft(int32 RecipeId) const;
 
+    // 이 프린터에서 지금 만들 수 있는지: 넣는 칸 + 가방 재료가 충분하고, 프린터가 쉬는 중
+    // PrinterId = -2 면 가방 제작 (가방 재료만)
+    UFUNCTION(BlueprintPure, Category = "Craft")
+    bool CanCraftAt(int32 PrinterId, int32 RecipeId) const;
+
+    // 프린터: 넣는 칸을 레시피에 맞게 자동으로 채운 뒤(필요 없는 건 가방으로, 모자란 건 가방에서) 제작 요청
+    // 가방 제작: PrinterId = -2
     UFUNCTION(BlueprintCallable, Category = "Craft")
     void RequestCraft(int32 PrinterId, int32 RecipeId);
+
+    // 레시피 결과의 이름·아이콘 (시설이면 DT_Objects, 아이템이면 DT_Items)
+    UFUNCTION(BlueprintCallable, Category = "Craft")
+    bool GetRecipeOutputInfo(const FRecipeInfo& Recipe, FText& OutName, UTexture2D*& OutIcon) const;
+
+    UFUNCTION(BlueprintPure, Category = "NetSync")
+    int32 GetMyId() const { return MyId; }
+
+    // 시설을 쓸 수 있는지: 누가 잡고 있지 않고, 모듈(티어 1 이상)이면 플랫폼·거주지 슬롯에 꽂혀 있어야 한다
+    UFUNCTION(BlueprintPure, Category = "Craft")
+    bool CanUseFacility(const APlacedObject* Obj) const;
 
     UFUNCTION(BlueprintCallable, Category = "Craft")
     bool FindObjectRow(int32 ObjectType, FObjectRow& OutRow) const;
@@ -181,6 +199,15 @@ public:
     UPROPERTY(EditAnywhere, Category = "Module")
     float DragHeightOffset = 0.f;                       // 끄는 동안 땅에서 띄우는 높이 (cm)
 
+    // 플랫폼을 직접 조준하지 않았을 때 빈 칸에 달라붙는 거리 (조준점 ~ 칸, 땅 위 거리)
+    // 플랫폼을 조준하면 거리와 상관없이 그 플랫폼의 빈 칸에 붙는다
+    UPROPERTY(EditAnywhere, Category = "Module")
+    float SnapRange = 120.f;
+
+    // 플랫폼을 조준했을 때 맞은 지점에서 이 거리 안에 꽂힌 모듈이 있으면 플랫폼 대신 그 모듈을 고른다
+    UPROPERTY(EditAnywhere, Category = "Module")
+    float ChildPickRadius = 150.f;
+
     UPROPERTY(EditAnywhere, Category = "Module")
     FVector PlanetCenter = FVector::ZeroVector;
 
@@ -214,6 +241,28 @@ public:
     UFUNCTION(BlueprintCallable, Category = "Inventory")
     void RequestItemMove(int32 SrcKind, int32 SrcId, int32 SrcSlot, int32 DstKind, int32 DstId, int32 DstSlot);
 
+    UFUNCTION(BlueprintPure, Category = "Inventory")
+    FItemSlotInfo GetInventorySlot(int32 Index) const;
+
+    // 가방 칸끼리 자리 바꾸기
+    UFUNCTION(BlueprintCallable, Category = "Inventory")
+    void RequestSwapSlots(int32 FromSlot, int32 ToSlot);
+
+    // 가방 칸을 땅에 버리기
+    UFUNCTION(BlueprintCallable, Category = "Inventory")
+    void RequestDropSlot(int32 BagSlot);
+
+    // 발전기·용광로: 가방에서 넣을 수 있는 첫 아이템을 넣는 칸에 넣는다 (넣자마자 시작)
+    UFUNCTION(BlueprintCallable, Category = "Inventory")
+    bool RequestInsertToFacility(int32 ObjectId);
+
+    UFUNCTION(BlueprintPure, Category = "Inventory")
+    bool CanInsertToFacility(int32 ObjectId) const;
+
+    // 완성 칸(용광로 결과)을 가방으로
+    UFUNCTION(BlueprintCallable, Category = "Inventory")
+    void RequestTakeOutput(int32 ObjectId);
+
     UPROPERTY(BlueprintAssignable, Category = "Inventory")
     FOnSlotChanged OnSlotChanged;
 
@@ -236,6 +285,8 @@ public:
 private:
     TArray<int32> Inventory;
     void HandleItemChange(const struct sc_packet_item_change& Pkt);
+    void FillPrinterForRecipe(class APlacedObject* Printer, int32 RecipeId);
+    int32 FindFacilityInputInBag(const class APlacedObject* Obj) const;
     void ValidateItemTable() const;
 
 public:
@@ -375,7 +426,7 @@ private:
     // 모듈을 부모 플랫폼 슬롯에 붙인다 / 뗀다 (부모가 움직이면 자동으로 따라감)
     void AttachToSlot(APlacedObject* Module, int32 ParentId, int32 Slot);
     void DetachFromSlot(APlacedObject* Module);
-    bool IsSlotTaken(int32 ParentId, int32 Slot, int32 IgnoreId) const;
+    bool IsSlotTaken(int32 ParentId, int32 Slot, int32 ModuleTier, int32 IgnoreId) const;     // 그 모듈이 차지할 칸 중 하나라도 차 있으면 true
     bool IsPortTaken(int32 ObjId, int32 Port) const;
 
     // 조준
@@ -383,6 +434,7 @@ private:
     bool FindAimedPort(int32& OutObj, int32& OutPort, int32 ExcludeObj, bool bRequireFree) const;
     void GetAim(FVector& OutEye, FVector& OutDir) const;
     FVector ClampFromPlayer(const FVector& Point, float Range) const;
+    APlacedObject* PreferAttachedModule(APlacedObject* Hit, const FVector& ImpactPoint) const;
 
     // 케이블 연결 상태 (그리기는 시설 블루프린트)
     struct FCableView
