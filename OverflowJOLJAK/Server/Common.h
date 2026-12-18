@@ -95,10 +95,11 @@ constexpr float START_PRINTER_DIST_CM = 500.f;   // 시작 위치에서 소형 �
 constexpr float START_HABITAT_DIST_CM = 800.f;   // 시작 위치에서 거주지까지 거리 (8m. 프린터와 3m 간격)
 
 // 몬스터 관련 상수들
-constexpr int MAX_MONSTERS = 1;
-constexpr float MONSTER_SPAWN_POSITION_X = -476.030103f;
-constexpr float MONSTER_SPAWN_POSITION_Y = 900.403703f;
-constexpr float MONSTER_SPAWN_POSITION_Z = 50614.03558f;
+constexpr int MAX_MONSTERS = 10;
+// 슬라임 무리 중심: 시작 위치에서 x 방향으로 100m (땅에 붙이면 실제 표면 거리 약 99m)
+constexpr float MONSTER_SPAWN_POSITION_X = PLAYER_SPAWN_X + 10000.f;
+constexpr float MONSTER_SPAWN_POSITION_Y = PLAYER_SPAWN_Y;
+constexpr float MONSTER_SPAWN_POSITION_Z = PLAYER_SPAWN_Z;
 constexpr float MONSTER_SPAWN_MIN_RADIUS = 300.f;
 constexpr float MONSTER_SPAWN_MAX_RADIUS = 1500.f;
 constexpr float MONSTER_CHASE_RANGE = 1000.f;
