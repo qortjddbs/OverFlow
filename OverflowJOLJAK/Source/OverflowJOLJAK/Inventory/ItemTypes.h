@@ -17,4 +17,7 @@ struct FItemRow : public FTableRowBase
     UPROPERTY(EditAnywhere, BlueprintReadOnly) TObjectPtr<UTexture2D> Icon = nullptr;
 
     UPROPERTY(EditAnywhere, BlueprintReadOnly) TObjectPtr<UStaticMesh> DepositMesh = nullptr;  // 땅에 박힌 덩어리 모양
+
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Deposit")
+    TArray<TObjectPtr<UStaticMesh>> DepositMeshVariants;
 };

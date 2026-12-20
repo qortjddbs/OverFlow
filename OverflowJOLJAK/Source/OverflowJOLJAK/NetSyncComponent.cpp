@@ -34,6 +34,8 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/Texture2D.h"
 
+#include "Math/RandomStream.h"
+
 UNetSyncComponent::UNetSyncComponent()
 {
     PrimaryComponentTick.bCanEverTick = true;
@@ -357,9 +359,49 @@ void UNetSyncComponent::HandleDepositAdd(const sc_packet_deposit_add& Pkt)
     if (Deposits.Contains(Pkt.m_id)) return;
 
     FItemRow Row;
-    if (!FindItemRow(Pkt.m_item, Row) || !Row.DepositMesh)
+
+    if (!FindItemRow(Pkt.m_item, Row))
     {
-        UE_LOG(LogTemp, Error, TEXT("[Deposit] ItemId %d 의 DepositMesh 없음"), Pkt.m_item);
+        UE_LOG(
+            LogTemp,
+            Error,
+            TEXT("[Deposit] ItemId %d의 데이터가 없습니다."),
+            static_cast<int32>(Pkt.m_item)
+        );
+        return;
+    }
+
+    UStaticMesh* SelectedMesh = Row.DepositMesh.Get();
+    
+    TArray<UStaticMesh*> MeshCandidates;
+
+    for (const TObjectPtr<UStaticMesh>& Mesh : Row.DepositMeshVariants)
+    {
+        if (Mesh.Get() != nullptr)
+        {
+            MeshCandidates.Add(Mesh.Get());
+        }
+    }
+
+    if (MeshCandidates.Num() > 0)
+    {
+        FRandomStream RandomStream(Pkt.m_id);
+
+        const int32 SelectedIndex =
+            RandomStream.RandRange(0, MeshCandidates.Num() - 1);
+
+        SelectedMesh = MeshCandidates[SelectedIndex];
+    }
+
+    // 배열과 기본 메시가 모두 비어 있다면 표시하지 않습니다.
+    if (!SelectedMesh)
+    {
+        UE_LOG(
+            LogTemp,
+            Error,
+            TEXT("[Deposit] ItemId %d에 사용할 메시가 없습니다."),
+            static_cast<int32>(Pkt.m_item)
+        );
         return;
     }
 
@@ -368,7 +410,7 @@ void UNetSyncComponent::HandleDepositAdd(const sc_packet_deposit_add& Pkt)
     UInstancedStaticMeshComponent* ISM = NewObject<UInstancedStaticMeshComponent>(Holder);
     Holder->SetRootComponent(ISM);
     ISM->SetMobility(EComponentMobility::Movable);
-    ISM->SetStaticMesh(Row.DepositMesh);
+    ISM->SetStaticMesh(SelectedMesh);
     ISM->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     ISM->RegisterComponent();
 

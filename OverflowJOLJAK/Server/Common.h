@@ -68,7 +68,7 @@ constexpr double SOIL_UNITS_PER_M3 = 1000.0 / 600.0;        // 통 하나(1000) 
 
 // 자원 배치 (자원 무리를 행성 곳곳에 흩뿌림)
 constexpr int   RESOURCE_DEPOSIT_COUNT = 80;                // 행성 전체 자원 무리 수
-constexpr int   RESOURCE_DEMO_DEPOSIT_COUNT = 6;            // 플레이어 시작 위치 근처 자원 무리 수 (시연용)
+constexpr int   RESOURCE_DEMO_DEPOSIT_COUNT = 24;            // 플레이어 시작 위치 근처 자원 무리 수 (시연용)
 constexpr float RESOURCE_DEMO_SPREAD_CM = 1500.f;           // 자원 무리가 흩어지는 범위 (시작 위치에서 약 15m - 시연용)
 constexpr unsigned int RESOURCE_SEED = 20261118;            // 자원 배치용 고정 시드. 바꾸면 행성 전체 배치가 바뀜
 
